@@ -147,9 +147,14 @@ funnel, set as numbers in config and tuned during a free dry run.
   the platform gets exercised too).
 - **Members** browse, open events, join communities, book some, react and vote. 'Interested'
   is not built yet, so bots do not use it.
-- **Models:** `gpt-5.6-luna` ($0.20 in / $1.20 out per 1M) writes text and makes booking
-  decisions with a short reason; `gpt-5.6-terra` ($2 / $12) judges what the hosts write and
-  reviews the daily log for problems. Prices checked on OpenAI's pages on 15 Oct 2026.
+- **Models (no Sol, no Astra):** `gpt-6-luna` ($0.10 in / $0.50 out per 1M; half the price of
+  `gpt-5.6-luna`) writes text and makes booking decisions with a short reason; `gpt-5.6-terra`
+  ($2 / $12) judges what hosts write, writes periodic reports, and writes the FINAL report when
+  the budget runs out. Models are settings. Prices from OpenAI's own pricing page, 15 Oct 2026.
+  Flex tier (about half price, slower) is optional.
+- **Control:** a local dashboard (start / pause / resume / stop, spend meter, funnel, live feed,
+  reports) built into the bot program; no Lovable (it would expose bot controls over the web).
+- **Budget detail:** $9 hard cap = $8.60 working + $0.40 reserved for the final report.
 - **Budget: $9 HARD STOP of a $10 prepaid key.** Three layers: prepaid credit with
   auto-recharge OFF at OpenAI; a project limit; and a meter in the runner that adds up every
   reply's usage, refuses any call that could pass $9, and halts all bot activity.
