@@ -1,0 +1,45 @@
+{
+  "members": 45,
+  "hosts": 5,
+  "seed": "tether-bots-1",
+  "tickSeconds": 30,
+  "dry": { "tickMinutes": 30, "defaultSpeed": 2000 },
+  "funnel": {
+    "browse": 1,
+    "openEvent": 0.30,
+    "joinCommunity": 0.12,
+    "bookPerActiveDay": 0.08,
+    "paidMultiplierAt700": 0.4,
+    "freeBoost": 1.5,
+    "interestBoost": 1.5,
+    "payCompletes": 0.9,
+    "react": 0.25,
+    "vote": 0.35,
+    "sessionsPerDay": [1, 2],
+    "qty2Chance": 0.15
+  },
+  "hostRates": {
+    "eventsPerWeek": 2,
+    "postEveryDays": 3,
+    "pollShare": 0.2,
+    "newCommunityPerMonth": 0.15,
+    "prices": [0, 0, 0, 200, 300, 500, 700, 1000],
+    "capacities": [10, 12, 16, 20, 30, 40, 60]
+  },
+  "personas": { "activityMin": 0.25, "activityMax": 0.9 },
+  "llm": {
+    "writer": { "model": "gpt-6-luna", "effort": "none", "maxOutputTokens": 600 },
+    "judge": { "model": "gpt-5.6-terra", "effort": "low", "maxOutputTokens": 500 },
+    "reportMaxOutputTokens": 1800,
+    "castMaxOutputTokens": 6000,
+    "flex": false,
+    "consideredPerDay": 12,
+    "timeoutMs": 60000,
+    "prices": {
+      "gpt-6-luna": { "input": 0.10, "cachedInput": 0.01, "output": 0.50 },
+      "gpt-5.6-terra": { "input": 2.00, "cachedInput": 0.20, "output": 12.00 }
+    }
+  },
+  "budget": { "capUsd": 9.0, "reserveUsd": 0.4, "dailyCeilingUsd": 0.6 },
+  "reports": { "everyRuntimeHours": 6 }
+}

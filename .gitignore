@@ -12,3 +12,7 @@ share/
 
 # Not secret, and a deployed build is wrong without it.
 !.env.production
+
+# bots runner
+bots/state/
+bots/node_modules/
