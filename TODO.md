@@ -131,3 +131,41 @@ first or are agreed up front, since several items touch `backend/src/routes/orde
    scanned state) under each order?
 5. **Order of work:** the order API change lands first, since the pay flow, QR and door all
    depend on it.
+
+---
+
+## Bots (decided 15 Oct, third round)
+
+Scope: simulated users that behave like a small community, so the platform can be tested
+with life in it. About 90% members and 10% hosts. **Not everyone books**: a realistic
+funnel, set as numbers in config and tuned during a free dry run.
+
+- **Cast:** about 45 member bots and 5 host bots to start. They look like real people
+  (invented names, never real ones), with a hidden `is_bot` flag only the owner can see.
+  Friends testing the site should be told some users are simulated.
+- **Hosts post events and channel posts, and may start NEW communities** (so the host side of
+  the platform gets exercised too).
+- **Members** browse, open events, join communities, book some, react and vote. 'Interested'
+  is not built yet, so bots do not use it.
+- **Models:** `gpt-5.6-luna` ($0.20 in / $1.20 out per 1M) writes text and makes booking
+  decisions with a short reason; `gpt-5.6-terra` ($2 / $12) judges what the hosts write and
+  reviews the daily log for problems. Prices checked on OpenAI's pages on 15 Oct 2026.
+- **Budget: $9 HARD STOP of a $10 prepaid key.** Three layers: prepaid credit with
+  auto-recharge OFF at OpenAI; a project limit; and a meter in the runner that adds up every
+  reply's usage, refuses any call that could pass $9, and halts all bot activity.
+- **Key:** the owner creates a new OpenAI project key and puts it in `bots/.env` themselves
+  (never in chat, never committed).
+
+Needed first, all under construction:
+- [ ] Bot identity: acting as a bot person requires the server's bot key (`x-bot-key`).
+- [ ] `people.is_bot`, and an endpoint to register a bot person.
+- [ ] Host write endpoints: create community, create event, post to the channel (host-only).
+- [ ] `GET /api/venues`, `GET /api/events/:id` (event details become real, so bot-posted
+      events can be opened and bought from the member app).
+- [ ] Member app: event detail and community screens read the server, so a bot-created event
+      or community appears and opens (mock stays as the offline fallback).
+- [ ] Rate limits, and a guard so `db:seed` / `db:reset` refuse to run against a non-local
+      database unless explicitly confirmed.
+- [ ] The runner: `bots/` (personas, schedule, funnel rates, OpenAI client with the budget
+      meter, judge, action log, `--dry` mode with no AI and no cost).
+- [ ] Backups / deletion protection on the live cluster (still open).
