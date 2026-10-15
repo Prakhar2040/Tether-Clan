@@ -12,6 +12,7 @@ export function startMock(port = 0, opts: { botKey?: string; password?: string }
   const posts = new Map<string, any[]>([['c_seed', [{ id: 'p1', body: 'Welcome!', kind: 'note' }, { id: 'p2', body: 'Vote', kind: 'poll', poll: { options: [{ id: 'a', label: 'A' }, { id: 'b', label: 'B' }] } }]]])
   const orders: any[] = []
   const owners = new Map<string, string>() // community -> owner
+  const joins = new Set<string>()
   let n = 0
   const server: Server = createServer((req, res) => {
     const url = new URL(req.url ?? '/', 'http://x')
@@ -44,7 +45,7 @@ export function startMock(port = 0, opts: { botKey?: string; password?: string }
       }
       if ((g = /^\/api\/communities\/([^/]+)\/events$/.exec(p)) && m === 'POST') {
         if (owners.get(g[1]) !== user) return send(403, { error: 'host only' })
-        if (!body.title || !body.venueId || Date.parse(body.startsAt) < Date.now() + 3600000) return send(400, { error: 'bad event' })
+        if (!body.title || !['v1', 'v2'].includes(body.venueId) || !(Date.parse(body.startsAt) >= Date.now() + 3600000) || !(body.capacity >= 1) || !(body.pricePaise >= 0)) return send(400, { error: 'bad event' })
         const e = { id: `e_${++n}`, status: 'on_sale', score: 2, ...body }
         events.push(e)
         return send(201, e)
@@ -60,10 +61,20 @@ export function startMock(port = 0, opts: { botKey?: string; password?: string }
         const e = events.find((x) => x.id === g![1])
         return e ? send(200, e) : send(404, { error: 'No such event' })
       }
-      if ((g = /^\/api\/communities\/([^/]+)\/join$/.exec(p))) return send(201, { membershipId: 'm' })
+      if ((g = /^\/api\/communities\/([^/]+)\/join$/.exec(p))) {
+        const k = `${g[1]}|${user}`
+        if (joins.has(k)) return send(200, { already: true, role: 'member' })
+        joins.add(k)
+        return send(201, { membershipId: 'm' })
+      }
       if ((g = /^\/api\/events\/([^/]+)\/orders$/.exec(p))) {
         const e = events.find((x) => x.id === g![1])
         if (!e) return send(404, { error: 'No such event' })
+        const qty = body.qty ?? 1
+        if (!Number.isInteger(qty) || qty < 1 || qty > 6) return send(400, { error: 'bad qty' })
+        if (e.status && e.status !== 'on_sale') return send(409, { error: `Not on sale (${e.status})` })
+        const mine = orders.find((o) => o.eventId === e.id && o.personId === user && (o.state === 'held' || o.state === 'paid'))
+        if (mine) return send(200, { already: true, ...mine })
         if (orders.filter((o) => o.eventId === e.id).length >= (e.capacity ?? 1e6)) return send(409, { error: 'Sold out' })
         const o = { id: `ord_${++n}`, eventId: e.id, personId: user, state: e.pricePaise === 0 ? 'paid' : 'held' }
         orders.push(o)
@@ -72,9 +83,12 @@ export function startMock(port = 0, opts: { botKey?: string; password?: string }
       if (m === 'GET' && p === '/api/orders') return send(200, { orders: orders.filter((o) => o.personId === user) })
       if ((g = /^\/api\/orders\/([^/]+)\/pay$/.exec(p))) {
         const o = orders.find((x) => x.id === g![1])
-        if (!o) return send(404, { error: 'No such order' })
+        if (!o || o.personId !== user) return send(404, { error: 'No such order' })
+        if (o.state === 'paid') return send(200, { already: true, ...o })
+        if (o.state === 'expired') return send(410, { error: 'That hold has expired' })
+        if (o.state === 'seats_gone') return send(409, { error: 'Seats are gone' })
         o.state = 'paid'
-        return send(200, o)
+        return send(200, { already: false, ...o })
       }
       if (/^\/api\/posts\/[^/]+\/reactions\/.+$/.test(p)) return send(200, { mine: true })
       if (/^\/api\/posts\/[^/]+\/vote\/[^/]+$/.test(p)) return send(200, { votedFor: 'x' })

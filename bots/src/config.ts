@@ -29,6 +29,21 @@ export interface Config {
     sessionsPerDay: [number, number]
     qty2Chance: number
   }
+  /** Human mistakes: each a probability, `scale` multiplies all (0 = none). */
+  mistakes?: {
+    scale: number
+    abandon_checkout: number
+    late_payment: number
+    double_tap_book: number
+    double_tap_pay: number
+    stale_sold_out: number
+    typo_quantity: number
+    already_member: number
+    curious_poke: number
+    unknown_event: number
+    vote_twice: number
+    host_typo: number
+  }
   hostRates: {
     eventsPerWeek: number
     postEveryDays: number

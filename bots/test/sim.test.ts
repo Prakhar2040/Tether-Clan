@@ -220,7 +220,7 @@ describe('status file shape', () => {
     const eng = new Engine({ cfg: c, paths, mode: 'dry', api, llm: null, budget: null, personas: dryCast(c), hours: 12, speed: 1e12, sleep: noSleep })
     await eng.run()
     const s = readJson<any>(paths.status, null)
-    expect(Object.keys(s).sort()).toEqual(['bots', 'budget', 'errors', 'funnel', 'hosts', 'lastReport', 'mode', 'recentActions', 'startedAt', 'state', 'updatedAt'].sort())
+    expect(Object.keys(s).sort()).toEqual(['bots', 'budget', 'errors', 'funnel', 'hosts', 'lastReport', 'mistakes', 'mode', 'recentActions', 'startedAt', 'state', 'updatedAt'].sort())
     expect(Object.keys(s.funnel.total).sort()).toEqual(['active', 'booked', 'browsed', 'joinedCommunity', 'openedEvent', 'paid', 'reacted', 'voted'].sort())
     expect(Object.keys(s.budget)).toEqual(expect.arrayContaining(['capUsd', 'workingCapUsd', 'reserveUsd', 'spentUsd', 'remainingUsd', 'dailyCeilingUsd', 'spentTodayUsd', 'calls', 'byModel']))
     expect(s.recentActions.length).toBeLessThanOrEqual(50)

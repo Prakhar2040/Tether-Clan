@@ -64,7 +64,7 @@ export class Engine {
     this.log = new ActionLog(o.paths.log, o.mode === 'live' || existsSync(o.paths.log))
     this.sim = new Sim({
       cfg: o.cfg, api: o.api, llm: o.llm, personas: o.personas, paths: o.paths, clock: this.clock,
-      rng: makeRng(o.seed ?? o.cfg.seed + ':run'), log: this.log, onBudgetCap: () => (this.capHit = true),
+      rng: makeRng(o.seed ?? o.cfg.seed + ':run'), mistakeRng: makeRng((o.seed ?? o.cfg.seed + ':run') + ':mistakes'), log: this.log, onBudgetCap: () => (this.capHit = true),
     })
   }
 
@@ -91,6 +91,7 @@ export class Engine {
       bots: { members: this.sim.members.length, hosts: this.sim.hosts.length },
       funnel: stats.funnel,
       hosts: stats.hosts,
+      mistakes: stats.mistakes,
       errors: stats.errors,
       recentActions: stats.recentActions,
       lastReport: this.lastReport,
