@@ -24,6 +24,6 @@ export function validateBudget(cap: string, daily: string, reserve: number): Bud
   else if (capN > MAX_CAP_USD) problem = `The cap can be at most ${d(MAX_CAP_USD)}.`;
   else if (working < MIN_WORKING_USD) problem = `The cap must be at least ${d(reserve + MIN_WORKING_USD)}: ${d(reserve)} is kept for the final report.`;
   else if (!daily.trim() || !Number.isFinite(dailyN) || dailyN < 0.01) problem = "Enter a daily ceiling of at least $0.01.";
-  else if (dailyN > working + 1e-9) problem = `The daily ceiling can't be more than the working budget (${d(working)}).`;
+  else if (dailyN > working + 1e-9) problem = `The daily limit can't be more than ${d(working)} (the cap, less ${d(reserve)} kept for the final report).`;
   return { capN, dailyN, working, problem };
 }

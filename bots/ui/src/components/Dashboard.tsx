@@ -238,7 +238,7 @@ export function Dashboard() {
             {state === "budget_stopped" && (
               <div className="rounded-lg border-2 border-destructive bg-destructive/10 p-5">
                 <h2 className="text-lg font-semibold text-destructive">Budget reached — bots stopped</h2>
-                <p className="mt-1 text-sm text-muted-foreground">All {usd(status.budget.workingCapUsd)} of working budget is used. The reserve paid for the final report.</p>
+                <p className="mt-1 text-sm text-muted-foreground">The whole {usd(status.budget.capUsd)} budget is used. The last {usd(status.budget.reserveUsd)} paid for the final report.</p>
                 {status.lastReport && (
                   <Button className="mt-3" variant="destructive" onClick={async () => setOpenReport(await api.report(status.lastReport!.file))}>Open final report</Button>
                 )}
@@ -374,9 +374,7 @@ export function Dashboard() {
                     <Input inputMode="decimal" className="font-mono" aria-label="Most per day for this run" value={liveDaily} onChange={(e) => setLiveDaily(e.target.value)} /></div>
                 </label>
               </div>
-              {liveCheck.problem
-                ? <p className="text-sm text-destructive">{liveCheck.problem}</p>
-                : <p className="text-xs text-muted-foreground">Working budget {usd(liveCheck.working)} ({usd(budget.reserveUsd)} is kept back for the final report).</p>}
+              {liveCheck.problem && <p className="text-sm text-destructive">{liveCheck.problem}</p>}
             </div>
           )}
           <AlertDialogFooter>
@@ -508,13 +506,13 @@ function BudgetCard({ budget, locked, busy, onSave }: {
   }, [budget, dirty]);
 
   if (!budget) return null;
-  const { capN, dailyN, working, problem } = validateBudget(cap, daily, budget.reserveUsd);
+  const { capN, dailyN, problem } = validateBudget(cap, daily, budget.reserveUsd);
   const unchanged = !problem && capN === budget.capUsd && dailyN === budget.dailyCeilingUsd;
   const disabled = locked || busy;
 
   return (
     <Section title="Budget for the next run" aside={<span className="text-xs text-muted-foreground">{locked ? "Locked while the bots are running" : "Applies when you press Start"}</span>}>
-      <div className="grid gap-3 sm:grid-cols-3">
+      <div className="grid gap-3 sm:grid-cols-2">
         <label className="space-y-1 text-sm">
           <span className="font-medium">Hard cap (total)</span>
           <div className="flex items-center gap-1"><span className="text-muted-foreground">$</span>
@@ -527,12 +525,8 @@ function BudgetCard({ budget, locked, busy, onSave }: {
             <Input inputMode="decimal" className="font-mono" disabled={disabled} value={daily} onChange={(e) => { setDaily(e.target.value); setDirty(true); }} /></div>
           <span className="block text-xs text-muted-foreground">A brake so a bug can't burn it all at once.</span>
         </label>
-        <div className="space-y-1 text-sm">
-          <span className="font-medium">Working budget</span>
-          <div className="rounded-md border bg-background px-3 py-2 font-mono">{Number.isFinite(working) && working > 0 ? usd(working) : "—"}</div>
-          <span className="block text-xs text-muted-foreground">{usd(budget.reserveUsd)} is kept back for the final report. Spent so far: {usd(budget.spentUsd)}.</span>
-        </div>
       </div>
+      <p className="mt-2 text-xs text-muted-foreground">Spent so far: {usd(budget.spentUsd)}.</p>
       {problem && !locked && <p className="mt-3 text-sm text-destructive">{problem}</p>}
       <div className="mt-3 flex flex-wrap items-center gap-2">
         <Button disabled={disabled || !!problem || unchanged} onClick={() => onSave({ capUsd: capN, dailyCeilingUsd: dailyN })}>Save budget</Button>
@@ -568,7 +562,7 @@ function SpendMeter({ status }: { status: Status }) {
         <div className="reserve-stripes absolute inset-y-0 right-0 border-l-2 border-foreground/40" style={{ width: `${reservePct}%` }} />
       </div>
       <div className="mt-1 flex justify-between text-[11px] text-muted-foreground">
-        <span>$0</span><span>{usd(b.workingCapUsd)} ↑ last {usd(b.reserveUsd)} reserved for the final report</span><span>{usd(b.capUsd)}</span>
+        <span>$0</span><span>striped end: last {usd(b.reserveUsd)} kept for the final report</span><span>{usd(b.capUsd)}</span>
       </div>
 
       <div className="mt-5">

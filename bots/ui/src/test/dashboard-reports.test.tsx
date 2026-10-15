@@ -102,7 +102,8 @@ describe("Budget for the next run", () => {
     render(<Dashboard />);
     await waitFor(() => expect(field(/^Hard cap \(total\)$/).value).toBe("1"));
     expect(field(/^Most per day$/).value).toBe("0.6");
-    expect(screen.getByText(/is kept back for the final report/i)).toBeInTheDocument();
+    expect(screen.getByText(/Spent so far: \$0\.04/)).toBeInTheDocument();
+    expect(screen.queryByText(/working budget/i)).not.toBeInTheDocument();
   });
 
   it("is locked while the bots are running", async () => {
@@ -122,11 +123,11 @@ describe("Budget for the next run", () => {
     expect(screen.getByRole("button", { name: /save budget/i })).toBeDisabled();
   });
 
-  it("flags a daily ceiling above the working budget", async () => {
+  it("flags a daily limit above what the cap allows", async () => {
     render(<Dashboard />);
     await waitFor(() => expect(field(/^Hard cap \(total\)$/).value).toBe("1"));
     fireEvent.change(field(/^Most per day$/), { target: { value: "2" } });
-    expect(screen.getByText(/can't be more than the working budget/i)).toBeInTheDocument();
+    expect(screen.getByText(/daily limit can't be more than \$0\.60/i)).toBeInTheDocument();
   });
 
   it("asks for confirmation, then sends exactly the numbers typed", async () => {
@@ -162,7 +163,8 @@ describe("Starting a live run", () => {
     const d = await openLive();
     await waitFor(() => expect(capInput(d).value).toBe("1"));
     expect(dailyInput(d).value).toBe("0.6");
-    expect(within(d).getByText(/kept back for the final report/i)).toBeInTheDocument();
+    // no "working budget" line in this dialog: just the two fields
+    expect(within(d).queryByText(/working budget/i)).not.toBeInTheDocument();
   });
 
   it("starts straight away, saving nothing, when the budget is left as it is", async () => {
