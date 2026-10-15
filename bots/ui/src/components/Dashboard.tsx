@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Moon, Sun, Play, Pause, Square, FileText, AlertTriangle, Settings2, RotateCcw } from "lucide-react";
+import { Moon, Sun, Play, Pause, Square, FileText, AlertTriangle, Settings2 } from "lucide-react";
 import {
   api, getSettings, setBaseUrl, DEFAULT_BASE_URL,
   type BotState, type BudgetSettings, type FeedFilter, type FeedItem, type FunnelCounts, type Mode, type ReportMeta, type ResetResult, type Status,
@@ -67,13 +67,14 @@ export function Dashboard() {
   const [now, setNow] = useState(Date.now());
   const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
-  const [dialog, setDialog] = useState<null | "choose" | "live" | "report" | "stop" | "reset">(null);
+  const [dialog, setDialog] = useState<null | "start" | "report" | "stop">(null);
+  const [startMode, setStartMode] = useState<Mode>("dry");
   // The budget chosen inside the "Start live" dialog (prefilled from what the next run will use).
   const [liveCap, setLiveCap] = useState("");
   const [liveDaily, setLiveDaily] = useState("");
   // What to clear on Reset. The spend counter is off by default: it is the only part that can make
   // the page forget real money already spent at OpenAI.
-  const [resetWhat, setResetWhat] = useState({ history: true, appData: true, spend: false });
+  const [resetWhat, setResetWhat] = useState({ history: false, appData: false, spend: false });
   const [stopReport, setStopReport] = useState(true);
   const [budget, setBudget] = useState<BudgetSettings | null>(null);
   const [reportsError, setReportsError] = useState<string | null>(null);
@@ -130,26 +131,34 @@ export function Dashboard() {
     } finally { setBusy(false); }
   };
 
-  const start = (m: Mode) => act(`Start (${m})`, () => api.start(m));
-  useEffect(() => {
-    if (dialog === "live" && budget) { setLiveCap(String(budget.capUsd)); setLiveDaily(String(budget.dailyCeilingUsd)); }
-  }, [dialog, budget]);
+  // Opening the Start popup: always begins on a dry run, with nothing ticked to clear, and the
+  // budget fields filled from what the next run will use. Nothing destructive is ever pre-ticked.
+  const openStart = () => {
+    setStartMode("dry");
+    setResetWhat({ history: false, appData: false, spend: false });
+    if (budget) { setLiveCap(String(budget.capUsd)); setLiveDaily(String(budget.dailyCeilingUsd)); }
+    setDialog("start");
+  };
   const liveCheck = budget ? validateBudget(liveCap, liveDaily, budget.reserveUsd) : null;
-  // Save the budget first if it was changed here, then start. If saving fails nothing starts.
-  const startLive = () => act("Start (live)", async () => {
-    if (budget && liveCheck && !liveCheck.problem && (liveCheck.capN !== budget.capUsd || liveCheck.dailyN !== budget.dailyCeilingUsd)) {
+  const wantsReset = resetWhat.history || resetWhat.appData || resetWhat.spend;
+  // Do the optional clean-up, then save a changed budget, then start. The first step that fails
+  // stops everything after it, so a run never begins on a half-finished set-up.
+  const launch = () => act(`Start (${startMode})`, async () => {
+    const notes: string[] = [];
+    if (wantsReset) {
+      const r: ResetResult = await api.reset(resetWhat);
+      const parts = [r.appData, r.history, r.spend].filter((p): p is NonNullable<typeof p> => !!p);
+      const failed = parts.filter((p) => !p.ok);
+      const text = parts.map((p) => (p.ok ? p.detail : `Not done: ${p.error}`)).join(" ");
+      if (failed.length) throw new Error(`${text} Nothing was started.`);
+      setReports([]); setLatestReport(null); setFeed([]);
+      notes.push(text);
+    }
+    if (startMode === "live" && budget && liveCheck && !liveCheck.problem && (liveCheck.capN !== budget.capUsd || liveCheck.dailyN !== budget.dailyCeilingUsd)) {
       setBudget(await api.setBudget({ capUsd: liveCheck.capN, dailyCeilingUsd: liveCheck.dailyN }));
     }
-    return api.start("live");
-  });
-  const doReset = () => act("Reset", async () => {
-    const r: ResetResult = await api.reset(resetWhat);
-    const parts = [r.appData, r.history, r.spend].filter((p): p is NonNullable<typeof p> => !!p);
-    const failed = parts.filter((p) => !p.ok);
-    const text = parts.map((p) => (p.ok ? p.detail : `Not done: ${p.error}`)).join(" ");
-    if (failed.length) throw new Error(text);
-    setReports([]); setLatestReport(null); setFeed([]);
-    return { message: text };
+    await api.start(startMode);
+    return { message: ["Started", ...notes].join(". ") };
   });
   const state = status?.state;
   const stale = status && state === "running" && now - new Date(status.updatedAt).getTime() > 30_000;
@@ -210,7 +219,7 @@ export function Dashboard() {
             {/* Controls */}
             <Section title="Controls">
               <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
-                <Button size="lg" disabled={busy || state === "running" || state === "paused" || state === "budget_stopped"} onClick={() => setDialog("choose")}><Play /> Start</Button>
+                <Button size="lg" disabled={busy || state === "running" || state === "paused"} onClick={openStart}><Play /> Start</Button>
                 <Button size="lg" variant="secondary" disabled={busy || state !== "running"} onClick={() => act("Pause", () => api.control("pause"))}><Pause /> Pause</Button>
                 <Button size="lg" variant="secondary" disabled={busy || state !== "paused"} onClick={() => act("Resume", () => api.control("run"))}><Play /> Resume</Button>
                 <Button size="lg" variant="secondary" disabled={busy || !(state === "running" || state === "paused")} onClick={() => setDialog("stop")}><Square /> Stop</Button>
@@ -223,13 +232,6 @@ export function Dashboard() {
 
             <LatestReportCard reports={reports} error={reportsError}
               onOpen={async (file) => { try { setOpenReport(await api.report(file)); } catch (e) { setResult({ ok: false, text: `Couldn't open the report — ${e instanceof Error ? e.message : String(e)}` }); } }} />
-
-            <Section title="Reset" aside={<span className="text-xs text-muted-foreground">{state === "running" || state === "paused" ? "Locked while the bots are running" : "Start again from a clean slate"}</span>}>
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <p className="max-w-xl text-sm text-muted-foreground">Clear the activity log and reports, and remove the bots and everything they made from the app, so the next run starts fresh. You choose what to clear.</p>
-                <Button variant="outline" disabled={busy || state === "running" || state === "paused"} onClick={() => setDialog("reset")}><RotateCcw /> Reset…</Button>
-              </div>
-            </Section>
 
             {state === "budget_stopped" && (
               <div className="rounded-lg border-2 border-destructive bg-destructive/10 p-5">
@@ -334,30 +336,29 @@ export function Dashboard() {
       </main>
 
       {/* Dialogs */}
-      <AlertDialog open={dialog === "choose"} onOpenChange={(o) => !o && setDialog(null)}>
+      <AlertDialog open={dialog === "start"} onOpenChange={(o) => !o && setDialog(null)}>
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>Start the bots</AlertDialogTitle>
-            <AlertDialogDescription>Dry runs use no AI and cost nothing. Live runs use AI and spend from the budget.</AlertDialogDescription>
+            <AlertDialogDescription>Choose how to run them.</AlertDialogDescription>
           </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <Button variant="secondary" onClick={() => { setDialog(null); start("dry"); }}>Dry (free)</Button>
-            <Button onClick={() => setDialog("live")}>Live…</Button>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-      <AlertDialog open={dialog === "live"} onOpenChange={(o) => !o && setDialog(null)}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Start a LIVE run?</AlertDialogTitle>
-            <AlertDialogDescription>
-              This spends real money from your OpenAI credit. Choose the budget for this run; the bots stop on their own when it runs out.
-              {budget && budget.spentUsd > 0 && <> So far {usd(budget.spentUsd)} has been spent in total.</>}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          {budget && liveCheck && (
+
+          <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Run type">
+            {([["dry", "Dry", "No AI, free"], ["live", "Live", "Uses AI and spends money"]] as const).map(([m, title, sub]) => (
+              <button key={m} type="button" role="radio" aria-checked={startMode === m} onClick={() => setStartMode(m)}
+                className={cn("rounded-md border p-3 text-left text-sm transition", startMode === m ? "border-primary bg-primary/5" : "hover:bg-muted")}>
+                <span className="block font-medium">{title}</span>
+                <span className="block text-xs text-muted-foreground">{sub}</span>
+              </button>
+            ))}
+          </div>
+
+          {startMode === "live" && budget && liveCheck && (
             <div className="space-y-3">
+              <p className="text-xs text-muted-foreground">
+                The bots stop on their own when the budget runs out.
+                {budget.spentUsd > 0 && <> So far {usd(budget.spentUsd)} has been spent in total.</>}
+              </p>
               <div className="grid gap-3 sm:grid-cols-2">
                 <label className="space-y-1 text-sm">
                   <span className="font-medium">Hard cap (total)</span>
@@ -374,13 +375,29 @@ export function Dashboard() {
               {budget.stopped && <p className="text-sm text-destructive">The last run hit its budget. Raise the cap above what's been spent ({usd(budget.spentUsd)}) to run again.</p>}
             </div>
           )}
+
+          <div className="space-y-2 border-t pt-3 text-sm">
+            <div className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Start fresh first (optional)</div>
+            <label className="flex items-start gap-2">
+              <Checkbox aria-label="Clear the activity log and reports" checked={resetWhat.history} onCheckedChange={(v) => setResetWhat({ ...resetWhat, history: v === true })} className="mt-0.5" />
+              <span>Clear the activity log and reports<span className="block text-xs text-muted-foreground">The cast of bots (names and interests) is kept.</span></span>
+            </label>
+            <label className="flex items-start gap-2">
+              <Checkbox aria-label="Remove the bots and everything they made from the app" checked={resetWhat.appData} onCheckedChange={(v) => setResetWhat({ ...resetWhat, appData: v === true })} className="mt-0.5" />
+              <span>Remove the bots and everything they made from the app<span className="block text-xs text-muted-foreground">Their people, communities, events, orders, posts and votes. Real people's data is kept. Only works on your local database.</span></span>
+            </label>
+            <label className="flex items-start gap-2">
+              <Checkbox aria-label="Set the spend counter back to zero" checked={resetWhat.spend} onCheckedChange={(v) => setResetWhat({ ...resetWhat, spend: v === true })} className="mt-0.5" />
+              <span>Set the spend counter back to $0<span className="block text-xs text-destructive">Only changes this counter. Money already spent at OpenAI is NOT given back, so only tick this if you have topped up your credit.</span></span>
+            </label>
+          </div>
+
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction disabled={!!liveCheck?.problem} onClick={startLive}>Start live</AlertDialogAction>
+            <AlertDialogAction disabled={startMode === "live" && !!liveCheck?.problem} onClick={launch}>{startMode === "live" ? "Start live" : "Start dry run"}</AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
-      </AlertDialog>
-      <AlertDialog open={dialog === "report"} onOpenChange={(o) => !o && setDialog(null)}>
+      </AlertDialog>      <AlertDialog open={dialog === "report"} onOpenChange={(o) => !o && setDialog(null)}>
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>Write a report now?</AlertDialogTitle>
@@ -409,33 +426,6 @@ export function Dashboard() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-      <AlertDialog open={dialog === "reset"} onOpenChange={(o) => !o && setDialog(null)}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Reset the bots?</AlertDialogTitle>
-            <AlertDialogDescription>Choose what to clear. This can't be undone.</AlertDialogDescription>
-          </AlertDialogHeader>
-          <div className="space-y-3 text-sm">
-            <label className="flex items-start gap-2">
-              <Checkbox aria-label="Clear the activity log and reports" checked={resetWhat.history} onCheckedChange={(v) => setResetWhat({ ...resetWhat, history: v === true })} className="mt-0.5" />
-              <span>Clear the activity log and reports<span className="block text-xs text-muted-foreground">The cast of bots (names and interests) is kept.</span></span>
-            </label>
-            <label className="flex items-start gap-2">
-              <Checkbox aria-label="Remove the bots and everything they made from the app" checked={resetWhat.appData} onCheckedChange={(v) => setResetWhat({ ...resetWhat, appData: v === true })} className="mt-0.5" />
-              <span>Remove the bots and everything they made from the app<span className="block text-xs text-muted-foreground">Their people, communities, events, orders, posts and votes. Real people's data is kept. Only works on your local database.</span></span>
-            </label>
-            <label className="flex items-start gap-2">
-              <Checkbox aria-label="Set the spend counter back to zero" checked={resetWhat.spend} onCheckedChange={(v) => setResetWhat({ ...resetWhat, spend: v === true })} className="mt-0.5" />
-              <span>Set the spend counter back to $0<span className="block text-xs text-destructive">Only changes this counter. Money already spent at OpenAI is NOT given back, so only tick this if you have topped up your credit.</span></span>
-            </label>
-          </div>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction disabled={!resetWhat.history && !resetWhat.appData && !resetWhat.spend} onClick={doReset}>Reset</AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-
       <Sheet open={!!openReport} onOpenChange={(o) => !o && setOpenReport(null)}>
         <SheetContent className="w-full overflow-y-auto sm:max-w-xl">
           <SheetHeader>
