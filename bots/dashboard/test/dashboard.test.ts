@@ -83,8 +83,7 @@ describe("feed", () => {
       "{broken",
       JSON.stringify({ action: "mistake:vote_twice", ok: false, expected: [200], status: 500, detail: "d" }),
       JSON.stringify({ action: "browse", ok: true }),
-    ].join("
-"));
+    ].join("\n"));
     const mk = L.getFeed(dir, "mistakes");
     expect(mk.map((e) => e.action)).toEqual(["mistake:vote_twice", "mistake:stale_sold_out"]);
     expect(mk[1]).toMatchObject({ expected: [409], status: 409 });
