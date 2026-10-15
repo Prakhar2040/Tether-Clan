@@ -3,6 +3,7 @@ import type { ReactNode } from 'react'
 import type { RsvpState } from '@shared/types'
 import { events } from '@shared/mock'
 import { fetchOrders } from '../api/orders'
+import { rememberFromOrder } from '../api/events'
 import type { OrderView } from '../api/orders'
 import { orderToState, pickOrder } from './rsvpState'
 
@@ -37,6 +38,8 @@ export function RsvpProvider({ children }: { children: ReactNode }) {
     const ac = new AbortController()
     fetchOrders(ac.signal)
       .then((o) => {
+        // An order for an event the sample data never had still needs a ticket row.
+        o.forEach((x) => rememberFromOrder(x.event))
         setOrders(o)
         setOffline(false)
       })
@@ -48,6 +51,7 @@ export function RsvpProvider({ children }: { children: ReactNode }) {
 
   const refresh = useCallback(() => setTick((t) => t + 1), [])
   const applyOrder = useCallback((o: OrderView) => {
+    rememberFromOrder(o.event)
     setOrders((prev) => [o, ...prev.filter((x) => x.orderId !== o.orderId)])
   }, [])
   const markInterested = useCallback((id: string) => setInterested((s) => new Set(s).add(id)), [])

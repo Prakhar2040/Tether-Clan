@@ -1,5 +1,7 @@
 import { useNavigate, useParams } from 'react-router-dom'
-import { events, series, venues } from '@shared/mock'
+import { series } from '@shared/mock'
+import { useEvent } from '../hooks/useEvent'
+import { venueOf } from '../api/events'
 import { communities } from '../data/community'
 import { useRsvp } from '../state/rsvp'
 import { BackIcon } from '../components/icons'
@@ -29,7 +31,7 @@ export function TicketPass({ event: e, communityId: cid }: { event: TcEvent; com
   const state = stateFor(e.id)
   const order = orderFor(e.id)
   const tickets = order?.state === 'paid' ? order.tickets : []
-  const venue = venues[e.venueId]
+  const venue = venueOf(e)
   const communityId = cid ?? (e.seriesId ? series[e.seriesId]?.communityId : undefined)
   const community = communityId ? communities[communityId] : undefined
 
@@ -96,7 +98,7 @@ export default function Ticket() {
   const navigate = useNavigate()
   const { stateFor } = useRsvp()
 
-  const e = id ? events[id] : undefined
+  const { event: e } = useEvent(id)
   if (!e) return null
 
   const state = stateFor(e.id)

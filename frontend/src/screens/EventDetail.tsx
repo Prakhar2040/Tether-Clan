@@ -1,9 +1,11 @@
 import { MissingEvent } from '../components/MissingEvent'
 import { useNavigate, useParams } from 'react-router-dom'
-import { events, people, seatsLeft, venues } from '@shared/mock'
+import { people, seatsLeft } from '@shared/mock'
+import { useEvent } from '../hooks/useEvent'
 import { useRsvp } from '../state/rsvp'
 import { useBuy } from '../components/BuySheet'
 import { rupees } from '../lib/money'
+import { toPaise } from '../api/events'
 import { useCircle } from '../state/circle'
 import { Avatar } from '../components/shared'
 import { BackIcon, CheckIcon, ShareIcon, ShieldIcon } from '../components/icons'
@@ -15,9 +17,8 @@ export default function EventDetail() {
   const openBuy = useBuy()
   const { isConnected } = useCircle()
 
-  const e = id ? events[id] : undefined
-  if (!e) return <MissingEvent />
-  const venue = venues[e.venueId]
+  const { event: e, venue, community, loading } = useEvent(id)
+  if (!e || !venue) return loading ? <div className="screen no-bar" /> : <MissingEvent />
   const state = stateFor(e.id)
   // Deciding needs what/when/where/who; preparing needs roles and icebreakers.
   const going = state === 'going' || state === 'checked-in'
@@ -49,7 +50,9 @@ export default function EventDetail() {
           <span className="page-sub">
             {state === 'going' && e.firstTimers > 0
               ? "Your first time with this group — they know, and they're glad"
-              : `Hosted by ${people[e.hostId].name} · ${e.going} of ${e.capacity} going${e.firstTimers ? ` · ${e.firstTimers} first-timers` : ''}`}
+              : people[e.hostId]
+                ? `Hosted by ${people[e.hostId].name} · ${e.going} of ${e.capacity} going${e.firstTimers ? ` · ${e.firstTimers} first-timers` : ''}`
+                : [community ? `From ${community.name}` : '', e.levelLabel ?? ''].filter(Boolean).join(' · ')}
           </span>
           {e.tags && e.tags.length > 0 ? (
             <div className="tag-row" style={{ marginTop: 4 }}>
@@ -60,6 +63,7 @@ export default function EventDetail() {
           ) : null}
         </div>
 
+        {people[e.hostId] ? (
         <section className="card">
           <span className="section-label">Who's going</span>
           {/* Names only for the host and people already in your circle.
@@ -104,6 +108,7 @@ export default function EventDetail() {
             )
           })()}
         </section>
+        ) : null}
 
         {going && e.roles && e.roles.length > 0 ? (
           <section className="stack-2" style={{ gap: 9 }}>
@@ -141,7 +146,7 @@ export default function EventDetail() {
           <div className="tile">
             <span className="tile-label">GETTING THERE</span>
             <span className="tile-text">
-              {venue.areaName}. {venue.entranceNote.split('—')[0].trim()}.
+              {[venue.areaName || venue.name, venue.entranceNote.split('—')[0].trim()].filter(Boolean).join('. ')}.
             </span>
           </div>
         </div>
@@ -181,7 +186,7 @@ export default function EventDetail() {
                 </button>
               ) : null}
               <button className="btn btn-cta" style={{ flex: 1.5 }} onClick={() => openBuy(e.id)}>
-                {e.price === 0 ? 'Reserve · Free' : `Buy · ${rupees(e.price * 100)}`}
+                {e.price === 0 ? 'Reserve · Free' : `Buy · ${rupees(toPaise(e.price))}`}
               </button>
             </div>
             <span className="footer-note">

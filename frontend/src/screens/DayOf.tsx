@@ -1,6 +1,7 @@
 import { MissingEvent } from '../components/MissingEvent'
 import { Link, useNavigate, useParams } from 'react-router-dom'
-import { events, people, venues } from '@shared/mock'
+import { people } from '@shared/mock'
+import { useEvent } from '../hooks/useEvent'
 import { useRsvp } from '../state/rsvp'
 import { useCircle } from '../state/circle'
 import { Avatar } from '../components/shared'
@@ -12,9 +13,8 @@ export default function DayOf() {
   const { stateFor } = useRsvp()
   const { isConnected } = useCircle()
 
-  const e = id ? events[id] : undefined
-  if (!e) return <MissingEvent />
-  const venue = venues[e.venueId]
+  const { event: e, venue, loading } = useEvent(id)
+  if (!e || !venue) return loading ? <div className="screen no-bar" /> : <MissingEvent />
   const state = stateFor(e.id)
   const checkedIn = state === 'checked-in' || state === 'attended'
   // Faces only for people you have actually connected with.
@@ -79,7 +79,7 @@ export default function DayOf() {
             <div className="announcement">
               <ChatIcon size={14} color="#FDBE50" />
               <span>
-                {people[e.hostId].name}: {e.hostAnnouncement}
+                {people[e.hostId]?.name ?? 'Host'}: {e.hostAnnouncement}
               </span>
             </div>
           ) : null}
@@ -88,7 +88,7 @@ export default function DayOf() {
         <div className="dayof-card" style={{ gap: 6 }}>
           <span className="dayof-label">FINDING THE PLACE</span>
           <span className="dayof-text">
-            {venue.entranceNote} {people[e.hostId].name}'s number unlocks at check-in.
+            {venue.entranceNote} {people[e.hostId]?.name ?? 'The host'}'s number unlocks at check-in.
           </span>
         </div>
 
