@@ -95,57 +95,36 @@ describe("Reports, after a live run with the bots stopped", () => {
   });
 });
 
-describe("Budget for the next run", () => {
-  const field = (label: RegExp) => screen.getByText(label).closest("label")!.querySelector("input") as HTMLInputElement;
-
-  it("shows what the next run will use, from the server", async () => {
+describe("The budget lives in the Start popup, not on the page", () => {
+  it("has no separate budget card or Save budget button on the page", async () => {
     render(<Dashboard />);
-    await waitFor(() => expect(field(/^Hard cap \(total\)$/).value).toBe("1"));
-    expect(field(/^Most per day$/).value).toBe("0.6");
-    expect(screen.getByText(/Spent so far: \$0\.04/)).toBeInTheDocument();
+    await screen.findByRole("button", { name: /^start$/i });
+    await waitFor(() => expect(calls.some((c) => c.url === "/api/budget")).toBe(true));
+    expect(screen.queryByText(/budget for the next run/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /save budget/i })).not.toBeInTheDocument();
     expect(screen.queryByText(/working budget/i)).not.toBeInTheDocument();
   });
 
-  it("is locked while the bots are running", async () => {
-    serve({ "/api/status": running });
+  it("is where the cap and daily limit appear once Start → Live is pressed", async () => {
     render(<Dashboard />);
-    // both the Budget card and the Reset card say so
-    await waitFor(() => expect(screen.getAllByText(/Locked while the bots are running/i).length).toBeGreaterThanOrEqual(2));
-    expect(field(/^Hard cap \(total\)$/)).toBeDisabled();
-    expect(screen.getByRole("button", { name: /save budget/i })).toBeDisabled();
+    await waitFor(() => expect(screen.getByRole("button", { name: /^start$/i })).toBeEnabled());
+    await waitFor(() => expect(calls.some((c) => c.url === "/api/budget")).toBe(true));
+    expect(screen.queryByLabelText(/hard cap for this run/i)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /^start$/i }));
+    fireEvent.click(await screen.findByRole("button", { name: /live/i }));
+    expect(await screen.findByLabelText(/hard cap for this run/i)).toBeInTheDocument();
+    expect(screen.getByLabelText(/most per day for this run/i)).toBeInTheDocument();
   });
 
-  it("flags a cap that leaves nothing to work with, and will not save it", async () => {
+  it("tells you in the popup when the last run hit its budget", async () => {
+    serve({ "/api/budget": () => ({ body: { ...budget, stopped: true, spentUsd: 1 } }) });
     render(<Dashboard />);
-    await waitFor(() => expect(field(/^Hard cap \(total\)$/).value).toBe("1"));
-    fireEvent.change(field(/^Hard cap \(total\)$/), { target: { value: "0.3" } });
-    expect(screen.getByText(/must be at least \$0\.50/i)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /save budget/i })).toBeDisabled();
-  });
-
-  it("flags a daily limit above what the cap allows", async () => {
-    render(<Dashboard />);
-    await waitFor(() => expect(field(/^Hard cap \(total\)$/).value).toBe("1"));
-    fireEvent.change(field(/^Most per day$/), { target: { value: "2" } });
-    expect(screen.getByText(/daily limit can't be more than \$0\.60/i)).toBeInTheDocument();
-  });
-
-  it("asks for confirmation, then sends exactly the numbers typed", async () => {
-    serve({ "POST /api/budget": () => ({ body: { ...budget, capUsd: 3, dailyCeilingUsd: 0.25, workingCapUsd: 2.6, message: "Limits saved" } }) });
-    render(<Dashboard />);
-    await waitFor(() => expect(field(/^Hard cap \(total\)$/).value).toBe("1"));
-    fireEvent.change(field(/^Hard cap \(total\)$/), { target: { value: "3" } });
-    fireEvent.change(field(/^Most per day$/), { target: { value: "0.25" } });
-    fireEvent.click(screen.getByRole("button", { name: /save budget/i }));
-    const dialog = await screen.findByRole("alertdialog");
-    expect(within(dialog).getByText(/Change the budget/i)).toBeInTheDocument();
-    expect(calls.some((c) => c.method === "POST" && c.url === "/api/budget")).toBe(false); // nothing sent before confirming
-    fireEvent.click(within(dialog).getByRole("button", { name: /save budget/i }));
-    await waitFor(() => expect(calls.find((c) => c.method === "POST" && c.url === "/api/budget")).toBeTruthy());
-    expect(calls.find((c) => c.method === "POST" && c.url === "/api/budget")!.body).toEqual({ capUsd: 3, dailyCeilingUsd: 0.25 });
+    await waitFor(() => expect(calls.some((c) => c.url === "/api/budget")).toBe(true));
+    fireEvent.click(await screen.findByRole("button", { name: /^start$/i }));
+    fireEvent.click(await screen.findByRole("button", { name: /live/i }));
+    expect(await screen.findByText(/last run hit its budget/i)).toBeInTheDocument();
   });
 });
-
 describe("Starting a live run", () => {
   const openLive = async () => {
     render(<Dashboard />);

@@ -67,7 +67,7 @@ export function Dashboard() {
   const [now, setNow] = useState(Date.now());
   const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
-  const [dialog, setDialog] = useState<null | "choose" | "live" | "report" | "stop" | "budget" | "reset">(null);
+  const [dialog, setDialog] = useState<null | "choose" | "live" | "report" | "stop" | "reset">(null);
   // The budget chosen inside the "Start live" dialog (prefilled from what the next run will use).
   const [liveCap, setLiveCap] = useState("");
   const [liveDaily, setLiveDaily] = useState("");
@@ -76,7 +76,6 @@ export function Dashboard() {
   const [resetWhat, setResetWhat] = useState({ history: true, appData: true, spend: false });
   const [stopReport, setStopReport] = useState(true);
   const [budget, setBudget] = useState<BudgetSettings | null>(null);
-  const [pendingBudget, setPendingBudget] = useState<{ capUsd: number; dailyCeilingUsd: number } | null>(null);
   const [reportsError, setReportsError] = useState<string | null>(null);
   const [openReport, setOpenReport] = useState<{ file: string; markdown: string } | null>(null);
   const filterRef = useRef(filter);
@@ -225,9 +224,6 @@ export function Dashboard() {
             <LatestReportCard reports={reports} error={reportsError}
               onOpen={async (file) => { try { setOpenReport(await api.report(file)); } catch (e) { setResult({ ok: false, text: `Couldn't open the report — ${e instanceof Error ? e.message : String(e)}` }); } }} />
 
-            <BudgetCard budget={budget} locked={state === "running" || state === "paused"} busy={busy}
-              onSave={(v) => { setPendingBudget(v); setDialog("budget"); }} />
-
             <Section title="Reset" aside={<span className="text-xs text-muted-foreground">{state === "running" || state === "paused" ? "Locked while the bots are running" : "Start again from a clean slate"}</span>}>
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <p className="max-w-xl text-sm text-muted-foreground">Clear the activity log and reports, and remove the bots and everything they made from the app, so the next run starts fresh. You choose what to clear.</p>
@@ -375,6 +371,7 @@ export function Dashboard() {
                 </label>
               </div>
               {liveCheck.problem && <p className="text-sm text-destructive">{liveCheck.problem}</p>}
+              {budget.stopped && <p className="text-sm text-destructive">The last run hit its budget. Raise the cap above what's been spent ({usd(budget.spentUsd)}) to run again.</p>}
             </div>
           )}
           <AlertDialogFooter>
@@ -438,21 +435,6 @@ export function Dashboard() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-      <AlertDialog open={dialog === "budget"} onOpenChange={(o) => { if (!o) { setDialog(null); setPendingBudget(null); } }}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Change the budget?</AlertDialogTitle>
-            <AlertDialogDescription>
-              Hard cap <strong className="text-foreground">{pendingBudget ? usd(pendingBudget.capUsd) : ""}</strong> ({budget ? usd(budget.reserveUsd) : "$0.40"} of it is kept for the final report) and at most{" "}
-              <strong className="text-foreground">{pendingBudget ? usd(pendingBudget.dailyCeilingUsd) : ""}</strong> per day. This applies to the next run.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction onClick={() => { const v = pendingBudget; setPendingBudget(null); if (v) act("Budget", async () => { const r = await api.setBudget(v); setBudget(r); return { message: r.message }; }); }}>Save budget</AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
 
       <Sheet open={!!openReport} onOpenChange={(o) => !o && setOpenReport(null)}>
         <SheetContent className="w-full overflow-y-auto sm:max-w-xl">
@@ -489,50 +471,6 @@ function LatestReportCard({ reports, error, onOpen }: {
           <Button onClick={() => onOpen(latest.file)}><FileText /> Open report</Button>
         </div>
       )}
-    </Section>
-  );
-}
-
-/** Choose the next run's limits. Only possible while the bots are stopped. */
-function BudgetCard({ budget, locked, busy, onSave }: {
-  budget: BudgetSettings | null; locked: boolean; busy: boolean; onSave: (v: { capUsd: number; dailyCeilingUsd: number }) => void;
-}) {
-  const [cap, setCap] = useState("");
-  const [daily, setDaily] = useState("");
-  const [dirty, setDirty] = useState(false);
-  useEffect(() => {
-    // Follow the server until the owner starts typing.
-    if (budget && !dirty) { setCap(String(budget.capUsd)); setDaily(String(budget.dailyCeilingUsd)); }
-  }, [budget, dirty]);
-
-  if (!budget) return null;
-  const { capN, dailyN, problem } = validateBudget(cap, daily, budget.reserveUsd);
-  const unchanged = !problem && capN === budget.capUsd && dailyN === budget.dailyCeilingUsd;
-  const disabled = locked || busy;
-
-  return (
-    <Section title="Budget for the next run" aside={<span className="text-xs text-muted-foreground">{locked ? "Locked while the bots are running" : "Applies when you press Start"}</span>}>
-      <div className="grid gap-3 sm:grid-cols-2">
-        <label className="space-y-1 text-sm">
-          <span className="font-medium">Hard cap (total)</span>
-          <div className="flex items-center gap-1"><span className="text-muted-foreground">$</span>
-            <Input inputMode="decimal" className="font-mono" disabled={disabled} value={cap} onChange={(e) => { setCap(e.target.value); setDirty(true); }} /></div>
-          <span className="block text-xs text-muted-foreground">Bots stop for good when this is reached.</span>
-        </label>
-        <label className="space-y-1 text-sm">
-          <span className="font-medium">Most per day</span>
-          <div className="flex items-center gap-1"><span className="text-muted-foreground">$</span>
-            <Input inputMode="decimal" className="font-mono" disabled={disabled} value={daily} onChange={(e) => { setDaily(e.target.value); setDirty(true); }} /></div>
-          <span className="block text-xs text-muted-foreground">A brake so a bug can't burn it all at once.</span>
-        </label>
-      </div>
-      <p className="mt-2 text-xs text-muted-foreground">Spent so far: {usd(budget.spentUsd)}.</p>
-      {problem && !locked && <p className="mt-3 text-sm text-destructive">{problem}</p>}
-      <div className="mt-3 flex flex-wrap items-center gap-2">
-        <Button disabled={disabled || !!problem || unchanged} onClick={() => onSave({ capUsd: capN, dailyCeilingUsd: dailyN })}>Save budget</Button>
-        {dirty && !disabled && <Button variant="ghost" onClick={() => setDirty(false)}>Reset</Button>}
-        {budget.stopped && <span className="text-sm text-destructive">The last run hit its budget. Raise the cap above what's been spent to start again.</span>}
-      </div>
     </Section>
   );
 }
