@@ -9,6 +9,9 @@ export interface LogEntry {
   ok: boolean
   detail: string
   usd?: number
+  /** mistakes only: statuses that count as handled, and what the server answered */
+  expected?: number[]
+  status?: number | null
 }
 
 export class ActionLog {
@@ -58,12 +61,42 @@ export function funnelOf(entries: LogEntry[]): Funnel {
   return f
 }
 
+export interface MistakeCount {
+  total: number
+  handled: number
+  unexpected: number
+}
+export function mistakesOf(entries: LogEntry[], now: Date) {
+  const since = now.getTime() - 86400000
+  const byType: Record<string, MistakeCount> = {}
+  const last24h: MistakeCount = { total: 0, handled: 0, unexpected: 0 }
+  let total = 0
+  let handled = 0
+  for (const e of entries) {
+    if (!e.action.startsWith('mistake:')) continue
+    const t = (byType[e.action.slice(8)] ??= { total: 0, handled: 0, unexpected: 0 })
+    t.total++
+    total++
+    if (e.ok) {
+      t.handled++
+      handled++
+    } else t.unexpected++
+    if (Date.parse(e.at) > since) {
+      last24h.total++
+      if (e.ok) last24h.handled++
+      else last24h.unexpected++
+    }
+  }
+  return { total, handledCorrectly: handled, unexpected: total - handled, byType, last24h }
+}
+
 export function computeStats(entries: LogEntry[], now: Date) {
   const since = now.getTime() - 86400000
   const recent = entries.filter((e) => Date.parse(e.at) > since)
   const count = (a: string) => entries.filter((e) => e.action === a && e.ok).length
   const errs = entries.filter((e) => !e.ok)
   return {
+    mistakes: mistakesOf(entries, now),
     funnel: { last24h: funnelOf(recent), total: funnelOf(entries) },
     hosts: {
       eventsCreated: count('event_create'),

@@ -18,6 +18,20 @@
     "sessionsPerDay": [1, 2],
     "qty2Chance": 0.15
   },
+  "mistakes": {
+    "scale": 1,
+    "abandon_checkout": 0.25,
+    "late_payment": 0.4,
+    "double_tap_book": 0.05,
+    "double_tap_pay": 0.04,
+    "stale_sold_out": 0.04,
+    "typo_quantity": 0.02,
+    "already_member": 0.05,
+    "curious_poke": 0.01,
+    "unknown_event": 0.01,
+    "vote_twice": 0.10,
+    "host_typo": 0.15
+  },
   "hostRates": {
     "eventsPerWeek": 2,
     "postEveryDays": 3,

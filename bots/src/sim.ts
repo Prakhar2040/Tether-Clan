@@ -1,11 +1,11 @@
-import type { Api } from './api.js'
+import type { Api, ApiResult } from './api.js'
 import type { Config, Paths } from './config.js'
 import { BudgetRefused } from './budget.js'
 import { categoryFor, decideBooking, generateReviewed, levelFor, tagsFor, templated, type Content, type Ctx, type Kind } from './content.js'
 import type { Llm } from './openai.js'
 import type { Persona } from './personas.js'
 import { ActionLog } from './stats.js'
-import { day, readJson, redact, writeJsonAtomic, type Rng } from './util.js'
+import { day, makeRng, readJson, redact, writeJsonAtomic, type Rng } from './util.js'
 
 export interface Clock {
   now(): Date
@@ -21,6 +21,10 @@ interface Runtime {
   booked: Record<string, string[]>
   titles: string[]
   registered: string[]
+  /** orders a bot booked and never paid; `late` = it will try to pay at its next session */
+  abandoned?: Record<string, { orderId: string; eventId: string; late: boolean }[]>
+  /** events a bot knows are sold out */
+  soldOut?: Record<string, string[]>
 }
 export interface SimDeps {
   cfg: Config
@@ -31,6 +35,8 @@ export interface SimDeps {
   clock: Clock
   rng: Rng
   log: ActionLog
+  /** Separate seeded stream for mistakes, so scale 0 leaves the main stream untouched. */
+  mistakeRng?: Rng
   /** Called when the budget refuses everything for good (working cap hit). */
   onBudgetCap?: () => void
 }
@@ -48,9 +54,11 @@ export class Sim {
   private considered = 0
   private ordersLoaded = new Set<string>()
   private dryRng: Rng
+  private mrng: Rng
   constructor(private d: SimDeps) {
     this.rt = (d.paths && readJson<Runtime | null>(d.paths.runtime, null)) || { hostCommunities: {}, joined: {}, booked: {}, titles: [], registered: [] }
     this.dryRng = d.rng
+    this.mrng = d.mistakeRng ?? makeRng(d.cfg.seed + ':run:mistakes')
   }
   get members() {
     return this.d.personas.filter((p) => p.role === 'member')
@@ -61,8 +69,30 @@ export class Sim {
   private save() {
     if (this.d.paths) writeJsonAtomic(this.d.paths.runtime, this.rt)
   }
-  private rec(p: Persona, action: string, ok: boolean, detail: string, usd?: number) {
-    this.d.log.add({ at: this.d.clock.now().toISOString(), bot: p.name, role: p.role, action, ok, detail: redact(detail).slice(0, 300), ...(usd ? { usd: Math.round(usd * 1e6) / 1e6 } : {}) })
+  private rec(p: Persona, action: string, ok: boolean, detail: string, usd?: number, extra: { expected?: number[]; status?: number | null } = {}) {
+    this.d.log.add({ at: this.d.clock.now().toISOString(), bot: p.name, role: p.role, action, ok, detail: redact(detail).slice(0, 300), ...(usd ? { usd: Math.round(usd * 1e6) / 1e6 } : {}), ...extra })
+  }
+
+  /* ---------- mistakes ---------- */
+  private mchance(name: string): boolean {
+    const m = this.d.cfg.mistakes as Record<string, number> | undefined
+    const p = Math.min(1, (Number(m?.[name]) || 0) * (Number(m?.scale) || 0))
+    return p > 0 && this.mrng.chance(p)
+  }
+  /** Do something a person might get wrong. ok = the server answered as expected (a handled mistake). */
+  private async mistake(p: Persona, type: string, expected: number[], call: () => Promise<ApiResult>, check?: (r: ApiResult) => string | null): Promise<ApiResult> {
+    const r = await call()
+    const bad = check && expected.includes(r.status) ? check(r) : null
+    const ok = expected.includes(r.status) && !bad
+    const text = r.error ?? (r.data !== undefined ? JSON.stringify(r.data) : '')
+    const detail = ok ? `${type}: got ${r.status} as expected` : `expected ${expected.join('/')}, got ${r.status}${bad ? ` (${bad})` : ''} ${text}`.trim()
+    this.rec(p, `mistake:${type}`, ok, detail, undefined, { expected, status: r.status || null })
+    return r
+  }
+  private knownSoldOut(m: Persona, id: string) {
+    const l = ((this.rt.soldOut ??= {})[m.id] ??= [])
+    if (!l.includes(id)) l.push(id)
+    if (l.length > 20) l.shift()
   }
 
   /** Register bot people, load venues and make sure every host runs at least one community. */
@@ -133,7 +163,17 @@ export class Sim {
       capacity: rng.pick(this.d.cfg.hostRates.capacities), pricePaise: price * 100, levelLabel: levelFor(rng),
       category: undefined, categoryLabel: categoryFor(interest), tags: tagsFor(interest).slice(0, 8), beginnerFriendly: rng.chance(0.6),
     }
-    const r = await this.d.api.post(`/api/communities/${rng.pick(comms)}/events`, h.id, body)
+    const commId = rng.pick(comms)
+    if (this.mchance('host_typo')) {
+      const flaw = this.mrng.pick(['capacity_0', 'negative_price', 'past_start', 'unknown_venue'])
+      const bad: any = { ...body }
+      if (flaw === 'capacity_0') bad.capacity = 0
+      else if (flaw === 'negative_price') bad.pricePaise = -10000
+      else if (flaw === 'past_start') bad.startsAt = new Date(Math.min(this.d.clock.now().getTime(), Date.now()) - 3 * DAY).toISOString()
+      else bad.venueId = 'v_no_such_venue'
+      await this.mistake(h, 'host_typo', [400], () => this.d.api.post(`/api/communities/${commId}/events`, h.id, bad))
+    }
+    const r = await this.d.api.post(`/api/communities/${commId}/events`, h.id, body)
     this.rec(h, 'event_create', r.ok, r.ok ? `${e.title} (Rs ${price})` : `HTTP ${r.status} ${r.error}`)
     if (r.ok) {
       this.rt.titles.push(String(e.title))
@@ -188,7 +228,8 @@ export class Sim {
         due.push(m)
       }
     }
-    for (let i = 0; i < due.length; i += 4) await Promise.all(due.slice(i, i + 4).map((m) => this.session(m).catch((e) => this.rec(m, 'session', false, String(e?.message ?? e)))))
+    // One at a time: sessions share the seeded rng, so running them concurrently made a seed non-reproducible.
+    for (const m of due) await this.session(m).catch((e) => this.rec(m, 'session', false, String(e?.message ?? e)))
     const r = this.d.cfg.hostRates
     for (const h of this.hosts) {
       try {
@@ -211,6 +252,8 @@ export class Sim {
     const f = this.d.cfg.funnel
     const rng = this.d.rng
     const s = this.meanSessions()
+    // 0. a late payment on an order it walked away from
+    await this.latePayments(m)
     // 1. browse (always)
     const q = rng.chance(0.4) ? rng.pick(m.interests) : ''
     const params = new URLSearchParams({ lat: String(m.area.lat), lng: String(m.area.lng) })
@@ -220,6 +263,8 @@ export class Sim {
     const results: any[] = r.ok ? (r.data?.hydrated ?? r.data?.events ?? []) : []
     this.rec(m, 'browse', r.ok, r.ok ? `${results.length} events${q ? ` for "${q}"` : ''} near ${m.area.name}` : `HTTP ${r.status} ${r.error}`)
     if (!r.ok) return
+    for (const e of results) if (e?.id && e.status === 'sold_out') this.knownSoldOut(m, e.id)
+    await this.sessionMistakes(m)
 
     // 2. open an event
     let opened: any = null
@@ -241,7 +286,10 @@ export class Sim {
         const c = options[pickWeighted(options.map((o) => (this.matches(m, o) ? f.interestBoost * 2 : 1)), rng())]
         const j = await this.d.api.post(`/api/communities/${c.id}/join`, m.id)
         this.rec(m, 'join_community', j.ok, j.ok ? String(c.name ?? c.id) : `HTTP ${j.status} ${j.error}`)
-        if (j.ok) (this.rt.joined[m.id] ??= []).push(c.id)
+        if (j.ok) {
+          ;(this.rt.joined[m.id] ??= []).push(c.id)
+          if (this.mchance('already_member')) await this.mistake(m, 'already_member', [200], () => this.d.api.post(`/api/communities/${c.id}/join`, m.id))
+        }
       }
     }
 
@@ -269,9 +317,41 @@ export class Sim {
           const opt = rng.pick(p.poll.options as any[])
           const x = await this.d.api.post(`/api/posts/${p.id}/vote/${opt.id}`, m.id)
           this.rec(m, 'vote', x.ok, x.ok ? `${opt.label}` : `HTTP ${x.status} ${x.error}`)
+          if (x.ok && this.mchance('vote_twice')) {
+            const other = this.mrng.pick(p.poll.options as any[])
+            await this.mistake(m, 'vote_twice', [200, 201], () => this.d.api.post(`/api/posts/${p.id}/vote/${other.id}`, m.id))
+          }
         }
       }
     }
+  }
+
+  private async latePayments(m: Persona) {
+    const l = this.rt.abandoned?.[m.id]
+    if (!l?.length) return
+    const due = l.filter((a) => a.late)
+    this.rt.abandoned![m.id] = l.filter((a) => !a.late)
+    for (const a of due) await this.mistake(m, 'late_payment', [200, 409, 410], () => this.d.api.post(`/api/orders/${a.orderId}/pay`, m.id))
+  }
+
+  private async sessionMistakes(m: Persona) {
+    if (this.mchance('stale_sold_out')) {
+      const known = (this.rt.soldOut?.[m.id] ?? []).filter((id) => !(this.rt.booked[m.id] ?? []).includes(id))
+      if (known.length) {
+        const id = this.mrng.pick(known)
+        const r = await this.mistake(m, 'stale_sold_out', [409, 201], () => this.d.api.post(`/api/events/${id}/orders`, m.id, { qty: 1 }))
+        if (r.status === 201) (this.rt.booked[m.id] ??= []).push(id)
+      }
+    }
+    if (this.mchance('curious_poke') && this.communities.length && this.venues.length) {
+      const opts = this.communities.filter((x) => x?.id && !(this.rt.hostCommunities[m.id] ?? []).includes(x.id))
+      if (opts.length) {
+        const c = this.mrng.pick(opts)
+        const body = { title: 'Saturday evening meetup', description: 'Casual get together, all welcome.', venueId: this.venues[0].id, startsAt: new Date(this.d.clock.now().getTime() + 5 * DAY).toISOString(), capacity: 20, pricePaise: 0, levelLabel: 'All levels', categoryLabel: 'Social', tags: [], beginnerFriendly: true }
+        await this.mistake(m, 'curious_poke', [403], () => this.d.api.post(`/api/communities/${c.id}/events`, m.id, body))
+      }
+    }
+    if (this.mchance('unknown_event')) await this.mistake(m, 'unknown_event', [404], () => this.d.api.get(`/api/events/evt_nope_${this.mrng.int(1000, 9999)}`, m.id))
   }
 
   private matches(m: Persona, thing: any): boolean {
@@ -324,16 +404,31 @@ export class Sim {
     }
     if ((this.rt.booked[m.id] ?? []).includes(ev.id)) return
     const qty = rng.chance(this.d.cfg.funnel.qty2Chance) ? 2 : 1
+    if (this.mchance('typo_quantity')) await this.mistake(m, 'typo_quantity', [400], () => this.d.api.post(`/api/events/${ev.id}/orders`, m.id, { qty: 7 }))
     const r = await this.d.api.post(`/api/events/${ev.id}/orders`, m.id, { qty })
-    if (r.status === 409) return void this.rec(m, 'book_soldout', true, String(ev.title ?? ev.id))
+    if (r.status === 409) {
+      this.knownSoldOut(m, ev.id)
+      return void this.rec(m, 'book_soldout', true, String(ev.title ?? ev.id))
+    }
     this.rec(m, 'book', r.ok, r.ok ? `${ev.title} x${qty}${reason ? ` - ${reason}` : ''}` : `HTTP ${r.status} ${r.error}`)
     if (!r.ok) return
     ;(this.rt.booked[m.id] ??= []).push(ev.id)
     const orderId = r.data?.id ?? r.data?.orderId
-    if (r.data?.state === 'held' && orderId) {
+    if (orderId && this.mchance('double_tap_book')) {
+      await this.mistake(m, 'double_tap_book', [200], () => this.d.api.post(`/api/events/${ev.id}/orders`, m.id, { qty }), (x) =>
+        x.data?.already !== true ? 'already is not true' : (x.data?.id ?? x.data?.orderId) !== orderId ? `different order ${x.data?.id ?? x.data?.orderId}` : null)
+    }
+    if (r.data?.state === 'held' && orderId && this.mchance('abandon_checkout')) {
+      const late = this.mchance('late_payment')
+      const l = ((this.rt.abandoned ??= {})[m.id] ??= [])
+      l.push({ orderId, eventId: ev.id, late })
+      if (l.length > 20) l.shift()
+      this.rec(m, 'mistake:abandon_checkout', true, `${ev.title ?? ev.id}: booked, never paid`, undefined, { expected: [], status: null })
+    } else if (r.data?.state === 'held' && orderId) {
       if (rng.chance(this.d.cfg.funnel.payCompletes)) {
         const pay = await this.d.api.post(`/api/orders/${orderId}/pay`, m.id)
         this.rec(m, 'pay', pay.ok, pay.ok ? String(ev.title ?? ev.id) : `HTTP ${pay.status} ${pay.error}`)
+        if (pay.ok && this.mchance('double_tap_pay')) await this.mistake(m, 'double_tap_pay', [200], () => this.d.api.post(`/api/orders/${orderId}/pay`, m.id), (x) => (x.data?.already !== true ? 'already is not true' : null))
       } else this.rec(m, 'abandon_checkout', true, String(ev.title ?? ev.id))
     } else if (r.data?.state === 'paid') this.rec(m, 'pay', true, `free: ${ev.title ?? ev.id}`)
   }
