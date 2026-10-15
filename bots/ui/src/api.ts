@@ -4,14 +4,20 @@
 export type BotState = "running" | "paused" | "stopped" | "budget_stopped" | "idle";
 export type Mode = "dry" | "live";
 export type Role = "member" | "host";
-export type FeedFilter = "all" | "errors" | "hosts" | "bookings";
+export type FeedFilter = "all" | "errors" | "hosts" | "bookings" | "mistakes";
 
 export interface FunnelCounts {
   active: number; browsed: number; openedEvent: number; joinedCommunity: number;
   booked: number; paid: number; reacted: number; voted: number;
 }
 export interface ModelSpend { calls: number; inputTokens: number; outputTokens: number; usd: number }
+export interface MistakeCounts { total: number; handled: number; unexpected: number }
+export interface MistakeStats {
+  total: number; handledCorrectly: number; unexpected: number;
+  byType: Record<string, MistakeCounts>; last24h: MistakeCounts;
+}
 export interface Status {
+  mistakes?: MistakeStats;
   state: BotState; updatedAt: string; startedAt: string | null; mode: Mode;
   budget: {
     capUsd: number; workingCapUsd: number; reserveUsd: number; spentUsd: number; remainingUsd: number;
@@ -24,7 +30,10 @@ export interface Status {
   recentActions: { at: string; bot: string; role: Role; action: string; detail: string }[];
   lastReport: { file: string; at: string } | null;
 }
-export interface FeedItem { at: string; bot: string; role: Role; action: string; ok: boolean; detail: string }
+export interface FeedItem {
+  at: string; bot: string; role: Role; action: string; ok: boolean; detail: string;
+  mistake?: { type: string; handled: boolean; expected: number[] | null; status: number | null };
+}
 export interface ReportMeta { file: string; at: string; title: string }
 export interface Report { file: string; markdown: string }
 export type ControlCommand = "run" | "pause" | "stop" | "report";
@@ -85,16 +94,28 @@ async function realStatus(): Promise<Status> {
 }
 interface RawEntry {
   at?: string; bot?: string; role?: string; action?: string; detail?: string;
-  ok?: boolean; level?: string; error?: unknown;
+  ok?: boolean; level?: string; error?: unknown; expected?: unknown; status?: unknown;
 }
 async function realFeed(filter: FeedFilter): Promise<FeedItem[]> {
   const r = await request<{ entries: RawEntry[] }>(`/api/feed?filter=${encodeURIComponent(filter)}`);
-  return (r.entries ?? []).map((e) => ({
+  return (r.entries ?? []).map((e) => {
+    const action = String(e.action ?? "");
+    const ok = e.ok !== false && e.level !== "error" && !e.error;
+    const item: FeedItem = {
     at: String(e.at ?? ""), bot: String(e.bot ?? ""), role: (e.role === "host" ? "host" : "member") as Role,
-    action: String(e.action ?? ""), detail: String(e.detail ?? ""),
+    action, detail: String(e.detail ?? ""),
     // The runner's log marks failures with ok:false, or a level/error field.
-    ok: e.ok !== false && e.level !== "error" && !e.error,
-  }));
+    ok,
+    };
+    if (action.startsWith("mistake:")) {
+      item.mistake = {
+        type: action.slice(8), handled: ok,
+        expected: Array.isArray(e.expected) ? e.expected.filter((n): n is number => typeof n === "number") : null,
+        status: typeof e.status === "number" ? e.status : null,
+      };
+    }
+    return item;
+  });
 }
 async function realReports(): Promise<ReportMeta[]> {
   const r = await request<{ reports: Array<{ name: string; at: string }> }>("/api/reports");

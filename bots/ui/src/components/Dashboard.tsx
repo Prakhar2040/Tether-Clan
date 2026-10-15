@@ -34,6 +34,58 @@ const STATE_LABEL: Record<BotState, string> = {
   running: "Running", paused: "Paused", stopped: "Stopped", idle: "Idle", budget_stopped: "Budget stopped",
 };
 
+const MISTAKE_LABELS: Record<string, string> = {
+  abandon_checkout: "Left checkout without paying", late_payment: "Paid after the hold ran out",
+  double_tap_book: "Tapped Book twice", double_tap_pay: "Tapped Pay twice",
+  stale_sold_out: "Booked a sold-out event", typo_quantity: "Asked for too many tickets",
+  already_member: "Joined a community twice", curious_poke: "Tried a host-only action",
+  unknown_event: "Opened an event that does not exist", vote_twice: "Changed their vote",
+  host_typo: "Host sent a bad event form",
+};
+
+function MistakesSection({ m }: { m: Status["mistakes"] }) {
+  if (!m || !m.total) {
+    return (
+      <Section title="Human mistakes">
+        <p className="text-sm text-muted-foreground">No mistakes yet</p>
+      </Section>
+    );
+  }
+  const rows = Object.entries(m.byType ?? {});
+  return (
+    <Section title="Human mistakes">
+      <div className="grid grid-cols-3 gap-2">
+        <Stat label="Total" value={num(m.total)} />
+        <Stat label="Handled correctly" value={num(m.handledCorrectly)} />
+        <Stat label="Unexpected" value={num(m.unexpected)} tone={m.unexpected > 0 ? "danger" : undefined} />
+      </div>
+      {rows.length > 0 && (
+        <table className="mt-3 w-full text-sm">
+          <thead>
+            <tr className="text-left text-xs text-muted-foreground">
+              <th className="py-1 font-medium">Mistake</th><th className="py-1 text-right font-medium">Count</th>
+              <th className="py-1 text-right font-medium">Handled</th><th className="py-1 text-right font-medium">Unexpected</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map(([type, c]) => (
+              <tr key={type} className="border-t">
+                <td className="py-1">{MISTAKE_LABELS[type] ?? type}</td>
+                <td className="py-1 text-right font-mono tabular-nums">{c.total}</td>
+                <td className="py-1 text-right font-mono tabular-nums">{c.handled}</td>
+                <td className={cn("py-1 text-right font-mono tabular-nums", c.unexpected > 0 && "text-destructive")}>{c.unexpected}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      <p className="mt-2 text-xs text-muted-foreground">
+        Mistakes the bots made on purpose, like real people. Handled means the server refused or coped correctly; unexpected means the server answered wrongly and needs a look.
+      </p>
+    </Section>
+  );
+}
+
 function Section({ title, children, aside, className }: { title: string; children: React.ReactNode; aside?: React.ReactNode; className?: string }) {
   return (
     <section className={cn("rounded-lg border bg-card p-4 sm:p-5", className)}>
@@ -260,12 +312,14 @@ export function Dashboard() {
               <p className="mt-2 text-xs text-muted-foreground">{status.bots.members} members · {status.bots.hosts} hosts in the fleet</p>
             </Section>
 
+            <MistakesSection m={status.mistakes} />
+
             <div className="grid gap-4 lg:grid-cols-5">
               <Section title="Live feed" className="lg:col-span-3"
                 aside={
                   <Tabs value={filter} onValueChange={(v) => setFilter(v as FeedFilter)}>
                     <TabsList className="h-8">
-                      {(["all", "errors", "hosts", "bookings"] as const).map((f) => (
+                      {(["all", "errors", "hosts", "bookings", "mistakes"] as const).map((f) => (
                         <TabsTrigger key={f} value={f} className="px-2 text-xs capitalize">{f}</TabsTrigger>
                       ))}
                     </TabsList>
@@ -283,6 +337,16 @@ export function Dashboard() {
                             i.role === "host" ? "bg-highlight/15 text-highlight" : "bg-primary/10 text-primary")}>{i.role}</span>
                           <span className="font-mono text-xs opacity-75">{i.action}</span>
                         </div>
+                        {i.mistake && (
+                          <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                            {i.mistake.handled && (
+                              <span className="rounded bg-amber-500/15 px-1.5 text-[10px] font-semibold uppercase text-amber-600 dark:text-amber-400">handled</span>
+                            )}
+                            {i.mistake.expected && i.mistake.expected.length > 0 && i.mistake.status !== null && (
+                              <span className="font-mono">expected {i.mistake.expected.join("/")} · got {i.mistake.status}</span>
+                            )}
+                          </div>
+                        )}
                         <p className="break-words text-muted-foreground">{i.detail}</p>
                       </div>
                     </li>
