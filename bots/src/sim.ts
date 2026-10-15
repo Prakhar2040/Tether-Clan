@@ -170,7 +170,10 @@ export class Sim {
       for (let i = 0; i < n; i++) times.push(t0 + (1.5 + this.d.rng() * 16) * 3600000) // 07:00-23:00 IST
       this.plan.set(m.id, times.sort((a, b) => a - b))
     }
-    this.refreshCommunities().catch(() => {})
+    // Never silent: a failed refresh leaves bots with a stale list of communities, so say so in the feed.
+    this.refreshCommunities().catch((e) =>
+      this.d.log.add({ at: this.d.clock.now().toISOString(), bot: 'system', role: 'host', action: 'refresh_communities', ok: false, detail: redact(String(e?.message ?? e)).slice(0, 300) }),
+    )
   }
 
   /** Advance simulated time: run due member sessions and roll host actions for the step. */

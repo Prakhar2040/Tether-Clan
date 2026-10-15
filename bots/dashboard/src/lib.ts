@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 
 export const COMMANDS = ["run", "pause", "stop", "report"] as const;
 export type Command = (typeof COMMANDS)[number];
@@ -69,11 +69,12 @@ export function getStatus(botsDir: string, now = Date.now(), alive?: boolean) {
   return { status, ...liveness(status, now, isAlive), pid };
 }
 
-export function writeControl(botsDir: string, command: unknown, now = new Date()): { command: Command; at: string } {
+/** `report: true` only means something for "stop": the runner writes a final report on its way out. */
+export function writeControl(botsDir: string, command: unknown, now = new Date(), opts: { report?: boolean } = {}): { command: Command; at: string; report?: true } {
   if (!isCommand(command)) throw new Error("invalid command");
   const p = paths(botsDir).control;
   fs.mkdirSync(path.dirname(p), { recursive: true });
-  const body = { command, at: now.toISOString() };
+  const body = { command, at: now.toISOString(), ...(command === "stop" && opts.report === true ? { report: true as const } : {}) };
   const tmp = `${p}.${process.pid}.${Date.now()}.tmp`;
   fs.writeFileSync(tmp, JSON.stringify(body));
   fs.renameSync(tmp, p);
@@ -231,6 +232,58 @@ export function postOk(headers: Record<string, string | string[] | undefined>): 
   if (!ct.startsWith("application/json")) return "content-type must be application/json";
   if (headers["x-dashboard"] !== "1") return "missing x-dashboard header";
   return null;
+}
+
+// ---- budget (set before a run, never during one) ----
+export interface BudgetSettings {
+  capUsd: number;
+  dailyCeilingUsd: number;
+  reserveUsd: number;
+  workingCapUsd: number;
+  spentUsd: number;
+  stopped: boolean;
+}
+
+/** What the NEXT run will use: the saved choice if there is one, else the config files. This is
+ *  what the page shows before the runner has ever written a status. */
+export function getBudgetSettings(botsDir: string): BudgetSettings {
+  const cfgBudget = (file: string) => (readJson(file)?.budget ?? {}) as Record<string, number | undefined>;
+  const base = cfgBudget(path.join(botsDir, "config.json"));
+  const local = cfgBudget(path.join(botsDir, "config.local.json"));
+  const saved = readJson(path.join(botsDir, "state", "budget.json")) ?? {};
+  const num = (...v: unknown[]) => v.find((x): x is number => typeof x === "number" && Number.isFinite(x));
+  const capUsd = num(saved.capUsd, local.capUsd, base.capUsd) ?? 9;
+  const reserveUsd = num(local.reserveUsd, base.reserveUsd) ?? 0.4;
+  const dailyCeilingUsd = num(saved.dailyCeilingUsd, local.dailyCeilingUsd, base.dailyCeilingUsd) ?? 0.6;
+  const spentUsd = num(saved.spentUsd) ?? 0;
+  const workingCapUsd = Math.round((capUsd - reserveUsd) * 1e6) / 1e6;
+  return { capUsd, dailyCeilingUsd, reserveUsd, workingCapUsd, spentUsd, stopped: saved.stopped === true };
+}
+
+export type BudgetRun = (botsDir: string, args: string[]) => { status: number | null; output: string };
+
+const defaultBudgetRun: BudgetRun = (botsDir, args) => {
+  const npm = process.platform === "win32" ? "npm.cmd" : "npm";
+  // Only numbers and fixed flags are ever passed, so running through a shell (needed for npm.cmd) is safe.
+  const r = spawnSync(npm, ["run", "budget", "--", ...args], { cwd: botsDir, shell: process.platform === "win32", encoding: "utf8", timeout: 60_000, windowsHide: true });
+  return { status: r.status, output: `${r.stdout ?? ""}${r.stderr ?? ""}` };
+};
+
+/** Save a cap and/or daily ceiling by running the runner's own `npm run budget`, so its rules
+ *  (reserve, minimums, "stopped" bookkeeping) are the only ones. The caller must already have
+ *  refused this while the bots are running. */
+export function applyBudget(botsDir: string, input: { capUsd?: unknown; dailyCeilingUsd?: unknown }, run: BudgetRun = defaultBudgetRun): { ok: true; message: string } | { ok: false; error: string } {
+  const args: string[] = [];
+  for (const [flag, v] of [["--cap", input.capUsd], ["--daily", input.dailyCeilingUsd]] as const) {
+    if (v === undefined) continue;
+    if (typeof v !== "number" || !Number.isFinite(v) || v <= 0 || v > 1000) return { ok: false, error: `${flag.slice(2)} must be a positive number of dollars` };
+    args.push(flag, String(Math.round(v * 100) / 100));
+  }
+  if (args.length === 0) return { ok: false, error: "nothing to change" };
+  const r = run(botsDir, [...args, "--yes-i-understand"]);
+  const lines = r.output.split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !l.startsWith(">") && !/^npm (warn|notice)/i.test(l));
+  if (r.status !== 0) return { ok: false, error: lines.find((l) => !l.startsWith("Spent")) ?? "could not save" };
+  return { ok: true, message: lines.find((l) => l.startsWith("Limits saved")) ?? "Saved" };
 }
 
 /** Is anything there to read a control command? True if the process we started is alive, or the

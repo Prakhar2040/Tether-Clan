@@ -2,8 +2,9 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Moon, Sun, Play, Pause, Square, FileText, AlertTriangle, Settings2 } from "lucide-react";
 import {
   api, getSettings, setBaseUrl, DEFAULT_BASE_URL,
-  type BotState, type FeedFilter, type FeedItem, type FunnelCounts, type Mode, type ReportMeta, type Status,
+  type BotState, type BudgetSettings, type FeedFilter, type FeedItem, type FunnelCounts, type Mode, type ReportMeta, type Status,
 } from "@/api";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Markdown } from "@/lib/markdown";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -65,7 +66,11 @@ export function Dashboard() {
   const [now, setNow] = useState(Date.now());
   const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
-  const [dialog, setDialog] = useState<null | "choose" | "live" | "report">(null);
+  const [dialog, setDialog] = useState<null | "choose" | "live" | "report" | "stop" | "budget">(null);
+  const [stopReport, setStopReport] = useState(true);
+  const [budget, setBudget] = useState<BudgetSettings | null>(null);
+  const [pendingBudget, setPendingBudget] = useState<{ capUsd: number; dailyCeilingUsd: number } | null>(null);
+  const [reportsError, setReportsError] = useState<string | null>(null);
   const [openReport, setOpenReport] = useState<{ file: string; markdown: string } | null>(null);
   const filterRef = useRef(filter);
   filterRef.current = filter;
@@ -80,6 +85,8 @@ export function Dashboard() {
     try {
       const [s, f] = await Promise.all([api.status(), api.feed(filterRef.current)]);
       setStatus(s); setFeed(f); setUnreachable(false);
+      // What the next run will use. Kept separate so an old server without it never breaks the page.
+      api.budget().then(setBudget).catch(() => {});
     } catch { setUnreachable(true); }
     setNow(Date.now());
   }, []);
@@ -88,9 +95,13 @@ export function Dashboard() {
     try {
       const list = await api.reports();
       setReports(list);
+      setReportsError(null);
       if (list[0]) setLatestReport((await api.report(list[0].file)).markdown);
       else setLatestReport(null);
-    } catch { /* banner handled by poll */ }
+    } catch (e) {
+      // Say so on the page. This used to be swallowed, which left an empty box and no clue why.
+      setReportsError(e instanceof Error ? e.message : String(e));
+    }
   }, []);
 
   useEffect(() => {
@@ -176,13 +187,19 @@ export function Dashboard() {
                 <Button size="lg" disabled={busy || state === "running" || state === "paused" || state === "budget_stopped"} onClick={() => setDialog("choose")}><Play /> Start</Button>
                 <Button size="lg" variant="secondary" disabled={busy || state !== "running"} onClick={() => act("Pause", () => api.control("pause"))}><Pause /> Pause</Button>
                 <Button size="lg" variant="secondary" disabled={busy || state !== "paused"} onClick={() => act("Resume", () => api.control("run"))}><Play /> Resume</Button>
-                <Button size="lg" variant="secondary" disabled={busy || !(state === "running" || state === "paused")} onClick={() => act("Stop", () => api.control("stop"))}><Square /> Stop</Button>
+                <Button size="lg" variant="secondary" disabled={busy || !(state === "running" || state === "paused")} onClick={() => setDialog("stop")}><Square /> Stop</Button>
                 <Button size="lg" variant="outline" className="col-span-2 sm:col-span-1" disabled={busy || !(state === "running" || state === "paused")} title={state === "running" || state === "paused" ? undefined : "The bots must be running (or paused) to write a report"} onClick={() => setDialog("report")}><FileText /> Write a report now</Button>
               </div>
               {result && (
                 <p className={cn("mt-3 text-sm", result.ok ? "text-success" : "text-destructive")}>{result.text}</p>
               )}
             </Section>
+
+            <LatestReportCard reports={reports} error={reportsError}
+              onOpen={async (file) => { try { setOpenReport(await api.report(file)); } catch (e) { setResult({ ok: false, text: `Couldn't open the report — ${e instanceof Error ? e.message : String(e)}` }); } }} />
+
+            <BudgetCard budget={budget} locked={state === "running" || state === "paused"} busy={busy}
+              onSave={(v) => { setPendingBudget(v); setDialog("budget"); }} />
 
             {state === "budget_stopped" && (
               <div className="rounded-lg border-2 border-destructive bg-destructive/10 p-5">
@@ -243,6 +260,11 @@ export function Dashboard() {
 
               <div className="space-y-4 lg:col-span-2">
                 <Section title="Reports">
+                  {reportsError && (
+                    <p className="mb-3 rounded-md border border-destructive bg-destructive/10 px-3 py-2 text-sm text-destructive">
+                      Couldn't load reports: {reportsError}
+                    </p>
+                  )}
                   {latestReport && (
                     <div className="mb-3 max-h-48 overflow-hidden rounded-md border bg-background p-3 [mask-image:linear-gradient(to_bottom,black_70%,transparent)]">
                       <Markdown source={latestReport} />
@@ -299,7 +321,7 @@ export function Dashboard() {
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>Start a LIVE run?</AlertDialogTitle>
-            <AlertDialogDescription>This spends real money. You have <strong className="text-foreground">{usd(remaining)}</strong> left of the {usd(status?.budget.capUsd ?? 9)} cap. The bots stop on their own when the budget runs out.</AlertDialogDescription>
+            <AlertDialogDescription>This spends real money. You have <strong className="text-foreground">{usd(budget ? Math.max(0, budget.capUsd - budget.spentUsd) : remaining)}</strong> left of the {usd(budget?.capUsd ?? status?.budget.capUsd ?? 9)} cap (at most {usd(budget?.dailyCeilingUsd ?? 0.6)} per day). The bots stop on their own when the budget runs out.</AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
@@ -320,6 +342,38 @@ export function Dashboard() {
         </AlertDialogContent>
       </AlertDialog>
 
+      <AlertDialog open={dialog === "stop"} onOpenChange={(o) => !o && setDialog(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Stop the bots?</AlertDialogTitle>
+            <AlertDialogDescription>They finish what they are doing and then stop. You can start them again later.</AlertDialogDescription>
+          </AlertDialogHeader>
+          <label className="flex items-start gap-2 text-sm">
+            <Checkbox checked={stopReport} onCheckedChange={(v) => setStopReport(v === true)} className="mt-0.5" />
+            <span>Write a final report as they stop<span className="block text-xs text-muted-foreground">Uses a little of the budget (a few cents). It appears under Reports.</span></span>
+          </label>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction onClick={() => act("Stop", () => api.control("stop", { report: stopReport }))}>Stop</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+      <AlertDialog open={dialog === "budget"} onOpenChange={(o) => { if (!o) { setDialog(null); setPendingBudget(null); } }}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Change the budget?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Hard cap <strong className="text-foreground">{pendingBudget ? usd(pendingBudget.capUsd) : ""}</strong> ({budget ? usd(budget.reserveUsd) : "$0.40"} of it is kept for the final report) and at most{" "}
+              <strong className="text-foreground">{pendingBudget ? usd(pendingBudget.dailyCeilingUsd) : ""}</strong> per day. This applies to the next run.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction onClick={() => { const v = pendingBudget; setPendingBudget(null); if (v) act("Budget", async () => { const r = await api.setBudget(v); setBudget(r); return { message: r.message }; }); }}>Save budget</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
       <Sheet open={!!openReport} onOpenChange={(o) => !o && setOpenReport(null)}>
         <SheetContent className="w-full overflow-y-auto sm:max-w-xl">
           <SheetHeader>
@@ -330,6 +384,87 @@ export function Dashboard() {
         </SheetContent>
       </Sheet>
     </div>
+  );
+}
+
+/** Always visible, near the top: the newest report, or an honest reason there isn't one. */
+function LatestReportCard({ reports, error, onOpen }: {
+  reports: ReportMeta[]; error: string | null; onOpen: (file: string) => void;
+}) {
+  const latest = reports[0];
+  return (
+    <Section title="Latest report" aside={reports.length > 1 ? <span className="text-xs text-muted-foreground">{reports.length} reports in all</span> : undefined}>
+      {error ? (
+        <p className="text-sm text-destructive">Couldn't load reports: {error}</p>
+      ) : !latest ? (
+        <p className="text-sm text-muted-foreground">
+          No reports yet. One is written when you press Stop (with the tick box on), when you press <em>Write a report now</em> while the bots are running, and automatically as they run.
+        </p>
+      ) : (
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="min-w-0">
+            <div className="truncate font-medium">{latest.title}</div>
+            <div className="text-xs text-muted-foreground">Written {dateTime(latest.at)}</div>
+          </div>
+          <Button onClick={() => onOpen(latest.file)}><FileText /> Open report</Button>
+        </div>
+      )}
+    </Section>
+  );
+}
+
+/** Choose the next run's limits. Only possible while the bots are stopped. */
+function BudgetCard({ budget, locked, busy, onSave }: {
+  budget: BudgetSettings | null; locked: boolean; busy: boolean; onSave: (v: { capUsd: number; dailyCeilingUsd: number }) => void;
+}) {
+  const [cap, setCap] = useState("");
+  const [daily, setDaily] = useState("");
+  const [dirty, setDirty] = useState(false);
+  useEffect(() => {
+    // Follow the server until the owner starts typing.
+    if (budget && !dirty) { setCap(String(budget.capUsd)); setDaily(String(budget.dailyCeilingUsd)); }
+  }, [budget, dirty]);
+
+  if (!budget) return null;
+  const capN = Number(cap), dailyN = Number(daily);
+  const working = Math.round((capN - budget.reserveUsd) * 100) / 100;
+  let problem: string | null = null;
+  if (!cap.trim() || !Number.isFinite(capN)) problem = "Enter the cap in dollars.";
+  else if (capN > 50) problem = "The cap can be at most $50.";
+  else if (working < 0.1) problem = `The cap must be at least ${usd(budget.reserveUsd + 0.1)}: ${usd(budget.reserveUsd)} is kept for the final report.`;
+  else if (!daily.trim() || !Number.isFinite(dailyN) || dailyN < 0.01) problem = "Enter a daily ceiling of at least $0.01.";
+  else if (dailyN > working + 1e-9) problem = `The daily ceiling can't be more than the working budget (${usd(working)}).`;
+  const unchanged = !problem && capN === budget.capUsd && dailyN === budget.dailyCeilingUsd;
+  const disabled = locked || busy;
+
+  return (
+    <Section title="Budget for the next run" aside={<span className="text-xs text-muted-foreground">{locked ? "Locked while the bots are running" : "Applies when you press Start"}</span>}>
+      <div className="grid gap-3 sm:grid-cols-3">
+        <label className="space-y-1 text-sm">
+          <span className="font-medium">Hard cap (total)</span>
+          <div className="flex items-center gap-1"><span className="text-muted-foreground">$</span>
+            <Input inputMode="decimal" className="font-mono" disabled={disabled} value={cap} onChange={(e) => { setCap(e.target.value); setDirty(true); }} /></div>
+          <span className="block text-xs text-muted-foreground">Bots stop for good when this is reached.</span>
+        </label>
+        <label className="space-y-1 text-sm">
+          <span className="font-medium">Most per day</span>
+          <div className="flex items-center gap-1"><span className="text-muted-foreground">$</span>
+            <Input inputMode="decimal" className="font-mono" disabled={disabled} value={daily} onChange={(e) => { setDaily(e.target.value); setDirty(true); }} /></div>
+          <span className="block text-xs text-muted-foreground">A brake so a bug can't burn it all at once.</span>
+        </label>
+        <div className="space-y-1 text-sm">
+          <span className="font-medium">Working budget</span>
+          <div className="rounded-md border bg-background px-3 py-2 font-mono">{Number.isFinite(working) && working > 0 ? usd(working) : "—"}</div>
+          <span className="block text-xs text-muted-foreground">{usd(budget.reserveUsd)} is kept back for the final report. Spent so far: {usd(budget.spentUsd)}.</span>
+        </div>
+      </div>
+      {problem && !locked && <p className="mt-3 text-sm text-destructive">{problem}</p>}
+      <div className="mt-3 flex flex-wrap items-center gap-2">
+        <Button disabled={disabled || !!problem || unchanged} onClick={() => onSave({ capUsd: capN, dailyCeilingUsd: dailyN })}>Save budget</Button>
+        {dirty && !disabled && <Button variant="ghost" onClick={() => setDirty(false)}>Reset</Button>}
+        {budget.stopped && <span className="text-sm text-destructive">The last run hit its budget. Raise the cap above what's been spent to start again.</span>}
+      </div>
+    </Section>
   );
 }
 

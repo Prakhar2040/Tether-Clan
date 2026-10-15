@@ -17,7 +17,7 @@ export function allowedOrigins(env = process.env.DASHBOARD_ALLOWED_ORIGINS): str
   return list.length ? list : DEFAULT_ALLOWED_ORIGINS;
 }
 
-export function createServer(botsDir: string, origins: string[] = allowedOrigins()) {
+export function createServer(botsDir: string, origins: string[] = allowedOrigins(), opts: { budgetRun?: L.BudgetRun } = {}) {
   const page = () => fs.readFileSync(path.join(here, "..", "public", "index.html"));
   return http.createServer((req, res) => {
     const origin = typeof req.headers.origin === "string" ? req.headers.origin : undefined;
@@ -66,6 +66,8 @@ export function createServer(botsDir: string, origins: string[] = allowedOrigins
           // `markdown` is the raw text for UIs that render it themselves (the Lovable page).
           return send(200, { name, html: L.renderMarkdown(text), markdown: text });
         }
+        // What the NEXT run will use, and whether it can be changed right now.
+        if (p === "/api/budget") return send(200, { ...L.getBudgetSettings(botsDir), locked: L.runnerListening(L.getStatus(botsDir)) });
         return send(404, { error: "not found" });
       }
       if (req.method === "POST") {
@@ -89,7 +91,16 @@ export function createServer(botsDir: string, origins: string[] = allowedOrigins
               if (!L.runnerListening(L.getStatus(botsDir))) {
                 return send(409, { error: "The bots are not running, so nothing would read that. Press Start first." });
               }
-              return send(200, L.writeControl(botsDir, body?.command));
+              return send(200, L.writeControl(botsDir, body?.command, new Date(), { report: body?.report === true }));
+            }
+            if (p === "/api/budget") {
+              // Never while the bots are running or paused: the running program holds its own copy
+              // of the limits and would overwrite a change, so a "saved" value would be a lie.
+              if (L.runnerListening(L.getStatus(botsDir))) {
+                return send(409, { error: "Stop the bots before changing the budget." });
+              }
+              const r = L.applyBudget(botsDir, { capUsd: body?.capUsd, dailyCeilingUsd: body?.dailyCeilingUsd }, opts.budgetRun);
+              return r.ok ? send(200, { message: r.message, ...L.getBudgetSettings(botsDir), locked: false }) : send(400, { error: r.error });
             }
             if (p === "/api/start") return send(200, L.startRunner(botsDir, body?.mode));
             return send(404, { error: "not found" });

@@ -29,6 +29,13 @@ export interface ReportMeta { file: string; at: string; title: string }
 export interface Report { file: string; markdown: string }
 export type ControlCommand = "run" | "pause" | "stop" | "report";
 
+/** What the NEXT run will use. `locked` is true while the bots are running or paused: the budget
+ *  can only be changed when they are stopped. */
+export interface BudgetSettings {
+  capUsd: number; dailyCeilingUsd: number; reserveUsd: number; workingCapUsd: number;
+  spentUsd: number; stopped: boolean; locked: boolean;
+}
+
 export const DEFAULT_BASE_URL = "http://127.0.0.1:8099";
 
 // There is no sample-data mode: everything on the page comes from the real control server, so
@@ -105,6 +112,11 @@ export const api = {
   feed: (filter: FeedFilter): Promise<FeedItem[]> => realFeed(filter),
   reports: (): Promise<ReportMeta[]> => realReports(),
   report: (file: string): Promise<Report> => realReport(file),
-  control: (command: ControlCommand): Promise<unknown> => request("/api/control", { command }),
+  // `report` only matters for "stop": write a final report on the way out.
+  control: (command: ControlCommand, opts?: { report?: boolean }): Promise<unknown> =>
+    request("/api/control", opts?.report ? { command, report: true } : { command }),
+  budget: (): Promise<BudgetSettings> => request("/api/budget"),
+  setBudget: (input: { capUsd?: number; dailyCeilingUsd?: number }): Promise<BudgetSettings & { message: string }> =>
+    request("/api/budget", input),
   start: (mode: Mode): Promise<unknown> => request("/api/start", { mode }),
 };
