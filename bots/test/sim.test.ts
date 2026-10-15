@@ -68,7 +68,7 @@ describe('dry run end to end against the mock server', () => {
     expect(mock.hits.every((h) => h.auth)).toBe(true)
     expect(mock.people.size).toBe(50)
     // members act as themselves
-    expect(mock.hits.filter((h) => h.path === '/api/search').every((h) => h.user?.startsWith('bot_m'))).toBe(true)
+    expect(mock.hits.filter((h) => h.path === '/api/search').every((h) => h.user?.startsWith('bot-m'))).toBe(true)
     // hosts created things the server accepted
     expect(mock.events.length).toBeGreaterThan(2)
     // funnel: per browse session (sessions/day ~1.5 -> per-session rates are rate/1.5)

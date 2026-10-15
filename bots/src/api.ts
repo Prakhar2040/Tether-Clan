@@ -24,8 +24,10 @@ export class Api {
     this.f = o.fetchImpl ?? fetch
     this.sleep = o.sleep ?? realSleep
   }
-  private headers(botId?: string): Record<string, string> {
-    const h: Record<string, string> = { 'content-type': 'application/json' }
+  private headers(botId?: string, hasBody = false): Record<string, string> {
+    // Only label a request as JSON when it has a body: the server rejects an empty body that
+    // claims to be JSON ("Body cannot be empty when content-type is set to application/json").
+    const h: Record<string, string> = hasBody ? { 'content-type': 'application/json' } : {}
     if (this.o.sitePassword) h.authorization = 'Basic ' + Buffer.from(`friends:${this.o.sitePassword}`).toString('base64')
     if (this.o.botKey) h['x-bot-key'] = this.o.botKey
     if (botId) h['x-user-id'] = botId
@@ -38,7 +40,7 @@ export class Api {
       try {
         const res = await this.f(this.o.base.replace(/\/$/, '') + path, {
           method,
-          headers: this.headers(opts.as),
+          headers: this.headers(opts.as, opts.body !== undefined),
           body: opts.body === undefined ? undefined : JSON.stringify(opts.body),
           signal: AbortSignal.timeout(this.o.timeoutMs ?? 60000),
         })

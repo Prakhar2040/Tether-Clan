@@ -63,7 +63,8 @@ function finish(raw: { name: string; interests: string[]; area: string; priceSen
     const area = AREAS.find((a) => a.name === r.area) ?? AREAS[i % AREAS.length]
     const interests = [...new Set(r.interests.filter((x) => (INTERESTS as readonly string[]).includes(x)))].slice(0, 4)
     out.push({
-      id: i < cfg.hosts ? `bot_h${String(i + 1).padStart(2, '0')}` : `bot_m${String(i - cfg.hosts + 1).padStart(2, '0')}`,
+      // Hyphens, not underscores: the server only accepts lowercase letters, digits and '-'.
+      id: i < cfg.hosts ? `bot-h${String(i + 1).padStart(2, '0')}` : `bot-m${String(i - cfg.hosts + 1).padStart(2, '0')}`,
       name,
       initials: initialsOf(name),
       color: COLORS[i % COLORS.length],
