@@ -1,7 +1,7 @@
 import { useRsvp } from '../state/rsvp'
 import { useBuy } from './BuySheet'
 import { rupees } from '../lib/money'
-import { venues } from '@shared/mock'
+import { venueOf } from '../api/events'
 import { CheckIcon, ChevronIcon } from './icons'
 import type { TcEvent } from '@shared/types'
 
@@ -64,7 +64,7 @@ export function TicketRow({
         {kicker ? <span className="ticket-kicker">{kicker}</span> : null}
         <span className="ticket-title">{event.title}</span>
         <span className="ticket-where">
-          {event.timeLabel} · {venues[event.venueId].name}
+          {event.timeLabel} · {venueOf(event).name}
         </span>
         {held ? (
           <span className="ticket-yours">

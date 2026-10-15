@@ -3,16 +3,17 @@ import type { CSSProperties } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import {
   canPost,
-  communities,
   eventImages,
   pastCommunityEvents,
   photosFor,
   postsFor,
   upcomingCommunityEvents,
 } from '../data/community'
-import { events, people, venues } from '@shared/mock'
+import { events, people } from '@shared/mock'
+import { venueOf } from '../api/events'
 import { fetchBoard, localBoard } from '../api/leaderboard'
 import { fetchPhotos } from '../api/photos'
+import { fetchCommunities, localCommunitiesById } from '../api/communities'
 import { useRemote } from '../hooks/useRemote'
 import { useRsvp } from '../state/rsvp'
 import { useBuy } from '../components/BuySheet'
@@ -199,7 +200,7 @@ function PlanView({
   const soldOut = event.going >= event.capacity
   const held = state === 'going' || state === 'checked-in'
   const past = event.dayLabel === 'Past'
-  const venue = venues[event.venueId]
+  const venue = venueOf(event)
   const image = eventImages[event.id]
   const { dow, day, mon } = dateParts(event)
 
@@ -713,6 +714,9 @@ export function CommunityView({
 
           <section className="about-block">
             <span className="about-label">House rules</span>
+            {c.houseRules.length === 0 ? (
+              <p className="about-body">No house rules posted yet. Be kind, show up, and have a good time.</p>
+            ) : null}
             <ol className="rules">
               {c.houseRules.map((r, i) => (
                 <li key={r}>
@@ -730,7 +734,8 @@ export function CommunityView({
 
 export default function CommunityDetail() {
   const { id } = useParams()
-  const c = id ? communities[id] : undefined
+  const { data } = useRemote(fetchCommunities, localCommunitiesById, [])
+  const c = id ? data[id] : undefined
   if (!c) return null
   return <CommunityView community={c} />
 }

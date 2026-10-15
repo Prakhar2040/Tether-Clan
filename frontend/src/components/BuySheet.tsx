@@ -2,6 +2,8 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState } f
 import type { ReactNode } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { events } from '@shared/mock'
+import { toPaise } from '../api/events'
+import { useEvent } from '../hooks/useEvent'
 import { ApiError } from '../api/client'
 import { createOrder } from '../api/orders'
 import type { OrderView } from '../api/orders'
@@ -70,7 +72,9 @@ export function Countdown({ expiresAt, onLapse }: { expiresAt: string; onLapse: 
 }
 
 function Sheet({ eventId, onClose }: { eventId: string; onClose: () => void }) {
-  const e = events[eventId]
+  // Server event first (so an API-created event is priced), mock underneath.
+  const { event: remote } = useEvent(eventId)
+  const e = remote ?? events[eventId]
   const navigate = useNavigate()
   const { orderFor, applyOrder, refresh } = useRsvp()
   const existing = orderFor(eventId)
@@ -88,7 +92,7 @@ function Sheet({ eventId, onClose }: { eventId: string; onClose: () => void }) {
   if (!e) return null
   const free = e.price === 0
   // Before an order exists the server has not priced anything; this is the listed price.
-  const total = order ? order.totalPaise : e.price * 100 * qty
+  const total = order ? order.totalPaise : toPaise(e.price) * qty
 
   async function run(from?: OrderView) {
     if (busy.current) return

@@ -16,15 +16,33 @@ type Wire = Omit<Community, 'coverImage' | 'ownerPhoto'> & {
   ownerPhoto?: string
 }
 
-const resolve = (c: Wire): Community => ({
+/** Nullable or missing fields from a community made through the API become empty, never undefined. */
+export const resolve = (c: Wire): Community => ({
   ...c,
+  blurb: c.blurb ?? '',
+  description: c.description ?? '',
+  areaName: c.areaName ?? '',
+  categoryLabel: c.categoryLabel ?? '',
+  ownerIds: c.ownerIds ?? [],
+  adminIds: c.adminIds ?? [],
+  ownerTitle: c.ownerTitle ?? '',
+  ownerQuote: c.ownerQuote ?? '',
+  ownerBio: c.ownerBio ?? [],
+  highlights: c.highlights ?? [],
+  houseRules: c.houseRules ?? [],
+  rating: c.rating ?? 0,
+  ratingCount: c.ratingCount ?? 0,
+  startedLabel: c.startedLabel ?? '',
+  memberCount: c.memberCount ?? 0,
+  color: c.color || '#15477C',
   coverImage: asset(c.coverImage),
   ownerPhoto: asset(c.ownerPhoto),
 })
 
 export async function fetchCommunities(signal?: AbortSignal): Promise<Record<string, Community>> {
   const { communities } = await apiGet<{ communities: Wire[] }>('/api/communities', signal)
-  return Object.fromEntries(communities.map((c) => [c.id, resolve(c)]))
+  // Server rows win; sample communities the server does not list stay available.
+  return { ...localCommunities, ...Object.fromEntries(communities.map((c) => [c.id, resolve(c)])) }
 }
 
 /** What to show while the server is unreachable: exactly what the app showed

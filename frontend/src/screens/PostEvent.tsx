@@ -1,7 +1,8 @@
 import { MissingEvent } from '../components/MissingEvent'
 import { useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
-import { events, people } from '@shared/mock'
+import { people } from '@shared/mock'
+import { useEvent } from '../hooks/useEvent'
 import { Avatar } from '../components/shared'
 import { BackIcon, CheckIcon, PlusIcon, ShareIcon, StarIcon } from '../components/icons'
 
@@ -18,8 +19,8 @@ export default function PostEvent() {
   const [rebooked, setRebooked] = useState(false)
   const [skipped, setSkipped] = useState(false)
 
-  const e = id ? events[id] : undefined
-  if (!e) return <MissingEvent />
+  const { event: e, loading } = useEvent(id)
+  if (!e) return loading ? <div className="screen no-bar" /> : <MissingEvent />
 
   return (
     <div className="screen no-bar">
