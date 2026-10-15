@@ -40,6 +40,11 @@ Parameters:
     NoEcho: true
     MinLength: 20
     Description: Header value CloudFront sends to the Lambda, so its public URL refuses anyone who skips CloudFront.
+  BotApiKey:
+    Type: String
+    NoEcho: true
+    Default: ''
+    Description: Shared secret the bot program sends as x-bot-key. Empty means no bot may act.
 
 Resources:
   # ---- API --------------------------------------------------------------------------
@@ -83,6 +88,7 @@ Resources:
           DB_NAME: !Ref DbName
           LOG_LEVEL: info
           ORIGIN_SECRET: !Ref OriginSecret
+          BOT_API_KEY: !Ref BotApiKey
           # The placeholder "Click here to pay" checkout. Change to anything else once a real
           # provider is wired, and the mock endpoint switches itself off.
           PAYMENTS_MODE: mock

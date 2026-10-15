@@ -12,8 +12,12 @@ import { myMemberships } from '@shared/community.data'
 import { now } from '../world'
 import { rebase as rebaseAt, startsAtOf as startsAtFor } from '@shared/clock'
 import { makeRef } from '../lib/ref'
+import { seedGuard } from '../lib/seedGuard'
 
 /* Loads the mock world into Postgres.
+ *
+ * Refuses to run against a non-local database (see lib/seedGuard.ts) unless
+ * ALLOW_REMOTE_SEED=1.
  *
  * Destructive on purpose: truncate, then insert. For local work that is far
  * easier to reason about than upserts, and the data is deterministic so the
@@ -106,6 +110,9 @@ function monthsBack(months: number): Date {
 }
 
 async function seed() {
+  const guard = seedGuard(process.env)
+  if (!guard.ok) throw new Error(guard.message)
+
   console.log('clearing…')
   await db.execute(sql`
     truncate table results, competitions, photos, reactions, poll_votes, poll_options, posts,
