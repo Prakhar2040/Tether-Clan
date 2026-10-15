@@ -119,6 +119,15 @@ describe("POST /api/reset", () => {
     expect(has("state/log.jsonl")).toBe(false);
   });
 
+  it("tells you to restart the app's server when it answers 404 (older code, no reset route)", async () => {
+    backendReply = () => new Response(JSON.stringify({ message: "Route POST:/api/bots/reset not found", error: "Not Found", statusCode: 404 }), { status: 404 });
+    const j = await (await post({ appData: true })).json();
+    expect(j.appData.ok).toBe(false);
+    expect(j.appData.error).toMatch(/older code/);
+    expect(j.appData.error).toMatch(/restart it/);
+    expect(j.appData.error).not.toBe("Not Found");
+  });
+
   it("explains when the app's server cannot be reached", async () => {
     backendReply = () => {
       throw new Error("connect ECONNREFUSED");

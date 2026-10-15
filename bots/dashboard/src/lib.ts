@@ -351,6 +351,8 @@ export async function resetAppData(botsDir: string, fetchImpl: typeof fetch = fe
   try {
     const r = await fetchImpl(`${env.apiBase}/api/bots/reset`, { method: "POST", headers, body: JSON.stringify({ confirm: true }), signal: AbortSignal.timeout(60_000) });
     const j: any = await r.json().catch(() => ({}));
+    // A 404 here means the server is running older code that has no reset route: say what to do.
+    if (r.status === 404) return { ok: false, error: `The app's server at ${env.apiBase} doesn't have the reset feature. It is running older code: restart it (stop it and run npm start in the backend folder), then try again.` };
     if (!r.ok) return { ok: false, error: String(j?.error ?? `The app's server answered ${r.status}`) };
     const c = j?.removed ?? {};
     return { ok: true, detail: `Removed ${c.botPeople ?? 0} bots, ${c.communities ?? 0} communities, ${c.events ?? 0} events, ${c.orders ?? 0} orders and ${c.posts ?? 0} posts from the app.` };
