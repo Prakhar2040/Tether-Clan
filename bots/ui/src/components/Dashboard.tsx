@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Moon, Sun, Play, Pause, Square, FileText, AlertTriangle, Settings2 } from "lucide-react";
+import { Moon, Sun, Play, Pause, Square, FileText, AlertTriangle, Settings2, RotateCcw } from "lucide-react";
 import {
   api, getSettings, setBaseUrl, DEFAULT_BASE_URL,
-  type BotState, type BudgetSettings, type FeedFilter, type FeedItem, type FunnelCounts, type Mode, type ReportMeta, type Status,
+  type BotState, type BudgetSettings, type FeedFilter, type FeedItem, type FunnelCounts, type Mode, type ReportMeta, type ResetResult, type Status,
 } from "@/api";
+import { validateBudget } from "@/lib/budget";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Markdown } from "@/lib/markdown";
 import { Button } from "@/components/ui/button";
@@ -66,7 +67,13 @@ export function Dashboard() {
   const [now, setNow] = useState(Date.now());
   const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
-  const [dialog, setDialog] = useState<null | "choose" | "live" | "report" | "stop" | "budget">(null);
+  const [dialog, setDialog] = useState<null | "choose" | "live" | "report" | "stop" | "budget" | "reset">(null);
+  // The budget chosen inside the "Start live" dialog (prefilled from what the next run will use).
+  const [liveCap, setLiveCap] = useState("");
+  const [liveDaily, setLiveDaily] = useState("");
+  // What to clear on Reset. The spend counter is off by default: it is the only part that can make
+  // the page forget real money already spent at OpenAI.
+  const [resetWhat, setResetWhat] = useState({ history: true, appData: true, spend: false });
   const [stopReport, setStopReport] = useState(true);
   const [budget, setBudget] = useState<BudgetSettings | null>(null);
   const [pendingBudget, setPendingBudget] = useState<{ capUsd: number; dailyCeilingUsd: number } | null>(null);
@@ -125,6 +132,26 @@ export function Dashboard() {
   };
 
   const start = (m: Mode) => act(`Start (${m})`, () => api.start(m));
+  useEffect(() => {
+    if (dialog === "live" && budget) { setLiveCap(String(budget.capUsd)); setLiveDaily(String(budget.dailyCeilingUsd)); }
+  }, [dialog, budget]);
+  const liveCheck = budget ? validateBudget(liveCap, liveDaily, budget.reserveUsd) : null;
+  // Save the budget first if it was changed here, then start. If saving fails nothing starts.
+  const startLive = () => act("Start (live)", async () => {
+    if (budget && liveCheck && !liveCheck.problem && (liveCheck.capN !== budget.capUsd || liveCheck.dailyN !== budget.dailyCeilingUsd)) {
+      setBudget(await api.setBudget({ capUsd: liveCheck.capN, dailyCeilingUsd: liveCheck.dailyN }));
+    }
+    return api.start("live");
+  });
+  const doReset = () => act("Reset", async () => {
+    const r: ResetResult = await api.reset(resetWhat);
+    const parts = [r.appData, r.history, r.spend].filter((p): p is NonNullable<typeof p> => !!p);
+    const failed = parts.filter((p) => !p.ok);
+    const text = parts.map((p) => (p.ok ? p.detail : `Not done: ${p.error}`)).join(" ");
+    if (failed.length) throw new Error(text);
+    setReports([]); setLatestReport(null); setFeed([]);
+    return { message: text };
+  });
   const state = status?.state;
   const stale = status && state === "running" && now - new Date(status.updatedAt).getTime() > 30_000;
   const dim = unreachable ? "opacity-50 grayscale pointer-events-none" : "";
@@ -200,6 +227,13 @@ export function Dashboard() {
 
             <BudgetCard budget={budget} locked={state === "running" || state === "paused"} busy={busy}
               onSave={(v) => { setPendingBudget(v); setDialog("budget"); }} />
+
+            <Section title="Reset" aside={<span className="text-xs text-muted-foreground">{state === "running" || state === "paused" ? "Locked while the bots are running" : "Start again from a clean slate"}</span>}>
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <p className="max-w-xl text-sm text-muted-foreground">Clear the activity log and reports, and remove the bots and everything they made from the app, so the next run starts fresh. You choose what to clear.</p>
+                <Button variant="outline" disabled={busy || state === "running" || state === "paused"} onClick={() => setDialog("reset")}><RotateCcw /> Reset…</Button>
+              </div>
+            </Section>
 
             {state === "budget_stopped" && (
               <div className="rounded-lg border-2 border-destructive bg-destructive/10 p-5">
@@ -321,11 +355,33 @@ export function Dashboard() {
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>Start a LIVE run?</AlertDialogTitle>
-            <AlertDialogDescription>This spends real money. You have <strong className="text-foreground">{usd(budget ? Math.max(0, budget.capUsd - budget.spentUsd) : remaining)}</strong> left of the {usd(budget?.capUsd ?? status?.budget.capUsd ?? 9)} cap (at most {usd(budget?.dailyCeilingUsd ?? 0.6)} per day). The bots stop on their own when the budget runs out.</AlertDialogDescription>
+            <AlertDialogDescription>
+              This spends real money from your OpenAI credit. Choose the budget for this run; the bots stop on their own when it runs out.
+              {budget && budget.spentUsd > 0 && <> So far {usd(budget.spentUsd)} has been spent in total.</>}
+            </AlertDialogDescription>
           </AlertDialogHeader>
+          {budget && liveCheck && (
+            <div className="space-y-3">
+              <div className="grid gap-3 sm:grid-cols-2">
+                <label className="space-y-1 text-sm">
+                  <span className="font-medium">Hard cap (total)</span>
+                  <div className="flex items-center gap-1"><span className="text-muted-foreground">$</span>
+                    <Input inputMode="decimal" className="font-mono" aria-label="Hard cap for this run" value={liveCap} onChange={(e) => setLiveCap(e.target.value)} /></div>
+                </label>
+                <label className="space-y-1 text-sm">
+                  <span className="font-medium">Most per day</span>
+                  <div className="flex items-center gap-1"><span className="text-muted-foreground">$</span>
+                    <Input inputMode="decimal" className="font-mono" aria-label="Most per day for this run" value={liveDaily} onChange={(e) => setLiveDaily(e.target.value)} /></div>
+                </label>
+              </div>
+              {liveCheck.problem
+                ? <p className="text-sm text-destructive">{liveCheck.problem}</p>
+                : <p className="text-xs text-muted-foreground">Working budget {usd(liveCheck.working)} ({usd(budget.reserveUsd)} is kept back for the final report).</p>}
+            </div>
+          )}
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction onClick={() => start("live")}>Start live</AlertDialogAction>
+            <AlertDialogAction disabled={!!liveCheck?.problem} onClick={startLive}>Start live</AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
@@ -355,6 +411,32 @@ export function Dashboard() {
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
             <AlertDialogAction onClick={() => act("Stop", () => api.control("stop", { report: stopReport }))}>Stop</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+      <AlertDialog open={dialog === "reset"} onOpenChange={(o) => !o && setDialog(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Reset the bots?</AlertDialogTitle>
+            <AlertDialogDescription>Choose what to clear. This can't be undone.</AlertDialogDescription>
+          </AlertDialogHeader>
+          <div className="space-y-3 text-sm">
+            <label className="flex items-start gap-2">
+              <Checkbox aria-label="Clear the activity log and reports" checked={resetWhat.history} onCheckedChange={(v) => setResetWhat({ ...resetWhat, history: v === true })} className="mt-0.5" />
+              <span>Clear the activity log and reports<span className="block text-xs text-muted-foreground">The cast of bots (names and interests) is kept.</span></span>
+            </label>
+            <label className="flex items-start gap-2">
+              <Checkbox aria-label="Remove the bots and everything they made from the app" checked={resetWhat.appData} onCheckedChange={(v) => setResetWhat({ ...resetWhat, appData: v === true })} className="mt-0.5" />
+              <span>Remove the bots and everything they made from the app<span className="block text-xs text-muted-foreground">Their people, communities, events, orders, posts and votes. Real people's data is kept. Only works on your local database.</span></span>
+            </label>
+            <label className="flex items-start gap-2">
+              <Checkbox aria-label="Set the spend counter back to zero" checked={resetWhat.spend} onCheckedChange={(v) => setResetWhat({ ...resetWhat, spend: v === true })} className="mt-0.5" />
+              <span>Set the spend counter back to $0<span className="block text-xs text-destructive">Only changes this counter. Money already spent at OpenAI is NOT given back, so only tick this if you have topped up your credit.</span></span>
+            </label>
+          </div>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction disabled={!resetWhat.history && !resetWhat.appData && !resetWhat.spend} onClick={doReset}>Reset</AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
@@ -426,14 +508,7 @@ function BudgetCard({ budget, locked, busy, onSave }: {
   }, [budget, dirty]);
 
   if (!budget) return null;
-  const capN = Number(cap), dailyN = Number(daily);
-  const working = Math.round((capN - budget.reserveUsd) * 100) / 100;
-  let problem: string | null = null;
-  if (!cap.trim() || !Number.isFinite(capN)) problem = "Enter the cap in dollars.";
-  else if (capN > 50) problem = "The cap can be at most $50.";
-  else if (working < 0.1) problem = `The cap must be at least ${usd(budget.reserveUsd + 0.1)}: ${usd(budget.reserveUsd)} is kept for the final report.`;
-  else if (!daily.trim() || !Number.isFinite(dailyN) || dailyN < 0.01) problem = "Enter a daily ceiling of at least $0.01.";
-  else if (dailyN > working + 1e-9) problem = `The daily ceiling can't be more than the working budget (${usd(working)}).`;
+  const { capN, dailyN, working, problem } = validateBudget(cap, daily, budget.reserveUsd);
   const unchanged = !problem && capN === budget.capUsd && dailyN === budget.dailyCeilingUsd;
   const disabled = locked || busy;
 

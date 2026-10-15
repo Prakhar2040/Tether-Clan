@@ -17,7 +17,7 @@ export function allowedOrigins(env = process.env.DASHBOARD_ALLOWED_ORIGINS): str
   return list.length ? list : DEFAULT_ALLOWED_ORIGINS;
 }
 
-export function createServer(botsDir: string, origins: string[] = allowedOrigins(), opts: { budgetRun?: L.BudgetRun } = {}) {
+export function createServer(botsDir: string, origins: string[] = allowedOrigins(), opts: { budgetRun?: L.BudgetRun; fetchImpl?: typeof fetch } = {}) {
   const page = () => fs.readFileSync(path.join(here, "..", "public", "index.html"));
   return http.createServer((req, res) => {
     const origin = typeof req.headers.origin === "string" ? req.headers.origin : undefined;
@@ -101,6 +101,16 @@ export function createServer(botsDir: string, origins: string[] = allowedOrigins
               }
               const r = L.applyBudget(botsDir, { capUsd: body?.capUsd, dailyCeilingUsd: body?.dailyCeilingUsd }, opts.budgetRun);
               return r.ok ? send(200, { message: r.message, ...L.getBudgetSettings(botsDir), locked: false }) : send(400, { error: r.error });
+            }
+            if (p === "/api/reset") {
+              // Same rule as the budget: never while the bots are running or paused.
+              if (L.runnerListening(L.getStatus(botsDir))) return send(409, { error: "Stop the bots before resetting." });
+              const o = { history: body?.history === true, spend: body?.spend === true, appData: body?.appData === true };
+              if (!o.history && !o.spend && !o.appData) return send(400, { error: "Choose what to reset." });
+              L.resetAll(botsDir, o, opts.fetchImpl)
+                .then((r) => send(200, r))
+                .catch((e) => send(500, { error: String(e?.message ?? e) }));
+              return;
             }
             if (p === "/api/start") return send(200, L.startRunner(botsDir, body?.mode));
             return send(404, { error: "not found" });

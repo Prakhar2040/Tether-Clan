@@ -119,4 +119,10 @@ export const api = {
   setBudget: (input: { capUsd?: number; dailyCeilingUsd?: number }): Promise<BudgetSettings & { message: string }> =>
     request("/api/budget", input),
   start: (mode: Mode): Promise<unknown> => request("/api/start", { mode }),
+  // Only while the bots are stopped. Each part succeeds or fails on its own.
+  reset: (o: ResetOptions): Promise<ResetResult> => request("/api/reset", o),
 };
+
+export interface ResetOptions { history?: boolean; spend?: boolean; appData?: boolean }
+export type ResetPart = { ok: true; detail: string } | { ok: false; error: string };
+export interface ResetResult { history?: ResetPart; spend?: ResetPart; appData?: ResetPart }

@@ -4,6 +4,7 @@ import { z } from 'zod'
 import { db, schema } from '../db/client'
 import { parse } from '../lib/body'
 import { botKeyOk } from '../lib/viewer'
+import { botResetGuard, resetBotData } from '../lib/botReset'
 
 /* Registering simulated people. Only the bot program holds the key, so this is the one
    route that needs no x-user-id: the person it names does not exist yet. */
@@ -24,6 +25,17 @@ const view = (p: { id: string; name: string; initials: string; color: string }) 
 })
 
 export async function botRoutes(app: FastifyInstance) {
+  /** Remove every bot and everything they made (see lib/botReset). Needs the bot key and an
+   *  explicit confirm, and refuses on a non-local database unless ALLOW_BOT_RESET=1. */
+  app.post('/api/bots/reset', async (req, reply) => {
+    if (!botKeyOk(req)) return reply.code(403).send({ error: 'Bot identity requires a valid bot key' })
+    const b = parse(z.object({ confirm: z.literal(true) }).strict(), req.body, reply)
+    if (!b) return
+    const guard = botResetGuard(process.env)
+    if (!guard.ok) return reply.code(403).send({ error: guard.message })
+    return reply.code(200).send({ removed: await resetBotData() })
+  })
+
   app.post('/api/bots/people', async (req, reply) => {
     if (!botKeyOk(req)) return reply.code(403).send({ error: 'Bot identity requires a valid bot key' })
     const b = parse(Body, req.body, reply)

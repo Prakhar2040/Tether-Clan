@@ -286,6 +286,89 @@ export function applyBudget(botsDir: string, input: { capUsd?: unknown; dailyCei
   return { ok: true, message: lines.find((l) => l.startsWith("Limits saved")) ?? "Saved" };
 }
 
+// ---- reset (only ever while the bots are stopped) ----
+export interface ResetOptions {
+  /** Clear the log, status, reports and run state. The cast of bots (personas.json) is kept. */
+  history?: boolean;
+  /** Set the spend counter back to $0. Changes only this counter, NOT the money at OpenAI. */
+  spend?: boolean;
+  /** Ask the app's server to delete the bots' people and everything they made. */
+  appData?: boolean;
+}
+export type ResetPart = { ok: true; detail: string } | { ok: false; error: string };
+export type ResetResult = { history?: ResetPart; spend?: ResetPart; appData?: ResetPart };
+
+/** The few settings the control server needs from bots/.env. The OpenAI key is never read. */
+export function readBotsEnv(botsDir: string): { apiBase: string; botKey?: string; sitePassword?: string } {
+  const out: Record<string, string> = {};
+  try {
+    for (const line of fs.readFileSync(path.join(botsDir, ".env"), "utf8").split(/\r?\n/)) {
+      const m = /^(API_BASE|BOT_API_KEY|SITE_PASSWORD)=(.*)$/.exec(line.trim());
+      if (m && m[2]) out[m[1]!] = m[2].trim();
+    }
+  } catch {
+    /* no .env: defaults */
+  }
+  return { apiBase: (out.API_BASE ?? "http://localhost:8085").replace(/\/+$/, ""), ...(out.BOT_API_KEY ? { botKey: out.BOT_API_KEY } : {}), ...(out.SITE_PASSWORD ? { sitePassword: out.SITE_PASSWORD } : {}) };
+}
+
+export function resetHistory(botsDir: string): ResetPart {
+  const p = paths(botsDir);
+  let removed = 0;
+  const rm = (f: string) => {
+    try {
+      fs.rmSync(f, { recursive: true, force: true });
+      removed++;
+    } catch {
+      /* already gone */
+    }
+  };
+  for (const f of [p.status, p.control, p.log, p.pid, p.out, path.dirname(p.logDry), path.join(path.dirname(p.log), "runtime.json")]) rm(f);
+  try {
+    for (const n of fs.readdirSync(p.reports)) if (safeReportName(n)) rm(path.join(p.reports, n));
+  } catch {
+    /* no reports folder */
+  }
+  return { ok: true, detail: "Cleared the activity log, status and reports." };
+}
+
+export function resetSpend(botsDir: string): ResetPart {
+  const f = path.join(botsDir, "state", "budget.json");
+  const b = readJson(f);
+  if (!b) return { ok: true, detail: "Nothing had been spent yet." };
+  const next = { ...b, spentUsd: 0, calls: 0, stopped: false, byModel: {}, daily: { date: new Date().toISOString().slice(0, 10), usd: 0 } };
+  const tmp = `${f}.${process.pid}.${Date.now()}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(next));
+  fs.renameSync(tmp, f);
+  return { ok: true, detail: "Spend counter set back to $0 (the cap and daily ceiling are unchanged)." };
+}
+
+export async function resetAppData(botsDir: string, fetchImpl: typeof fetch = fetch): Promise<ResetPart> {
+  const env = readBotsEnv(botsDir);
+  if (!env.botKey) return { ok: false, error: "BOT_API_KEY is not set in bots/.env, so the app's server can't be asked to remove the bots." };
+  const headers: Record<string, string> = { "content-type": "application/json", "x-bot-key": env.botKey };
+  if (env.sitePassword) headers.authorization = "Basic " + Buffer.from(`friends:${env.sitePassword}`).toString("base64");
+  try {
+    const r = await fetchImpl(`${env.apiBase}/api/bots/reset`, { method: "POST", headers, body: JSON.stringify({ confirm: true }), signal: AbortSignal.timeout(60_000) });
+    const j: any = await r.json().catch(() => ({}));
+    if (!r.ok) return { ok: false, error: String(j?.error ?? `The app's server answered ${r.status}`) };
+    const c = j?.removed ?? {};
+    return { ok: true, detail: `Removed ${c.botPeople ?? 0} bots, ${c.communities ?? 0} communities, ${c.events ?? 0} events, ${c.orders ?? 0} orders and ${c.posts ?? 0} posts from the app.` };
+  } catch (e) {
+    return { ok: false, error: `Could not reach the app's server at ${env.apiBase}: ${(e as Error).message}` };
+  }
+}
+
+export async function resetAll(botsDir: string, o: ResetOptions, fetchImpl?: typeof fetch): Promise<ResetResult> {
+  const out: ResetResult = {};
+  // The app's data first: if the server refuses (for example a non-local database), the local
+  // history is still worth clearing, but the owner must see that part failed.
+  if (o.appData) out.appData = await resetAppData(botsDir, fetchImpl);
+  if (o.history) out.history = resetHistory(botsDir);
+  if (o.spend) out.spend = resetSpend(botsDir);
+  return out;
+}
+
 /** Is anything there to read a control command? True if the process we started is alive, or the
  *  status file says running/paused and was updated recently (a runner started by hand has no pid
  *  file here). Without this, Stop or "write a report" would report success while nothing listens. */

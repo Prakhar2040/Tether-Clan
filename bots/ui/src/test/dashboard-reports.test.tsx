@@ -108,7 +108,8 @@ describe("Budget for the next run", () => {
   it("is locked while the bots are running", async () => {
     serve({ "/api/status": running });
     render(<Dashboard />);
-    await waitFor(() => expect(screen.getByText(/Locked while the bots are running/i)).toBeInTheDocument());
+    // both the Budget card and the Reset card say so
+    await waitFor(() => expect(screen.getAllByText(/Locked while the bots are running/i).length).toBeGreaterThanOrEqual(2));
     expect(field(/^Hard cap \(total\)$/)).toBeDisabled();
     expect(screen.getByRole("button", { name: /save budget/i })).toBeDisabled();
   });
@@ -141,6 +142,124 @@ describe("Budget for the next run", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: /save budget/i }));
     await waitFor(() => expect(calls.find((c) => c.method === "POST" && c.url === "/api/budget")).toBeTruthy());
     expect(calls.find((c) => c.method === "POST" && c.url === "/api/budget")!.body).toEqual({ capUsd: 3, dailyCeilingUsd: 0.25 });
+  });
+});
+
+describe("Starting a live run", () => {
+  const openLive = async () => {
+    render(<Dashboard />);
+    await waitFor(() => expect(screen.getByRole("button", { name: /^start$/i })).toBeEnabled());
+    await waitFor(() => expect(calls.some((c) => c.url === "/api/budget")).toBe(true));
+    fireEvent.click(screen.getByRole("button", { name: /^start$/i }));
+    fireEvent.click(await screen.findByRole("button", { name: /live/i }));
+    return await screen.findByRole("alertdialog");
+  };
+  const capInput = (d: HTMLElement) => within(d).getByLabelText(/hard cap for this run/i) as HTMLInputElement;
+  const dailyInput = (d: HTMLElement) => within(d).getByLabelText(/most per day for this run/i) as HTMLInputElement;
+  const posts = () => calls.filter((c) => c.method === "POST").map((c) => `${c.url} ${JSON.stringify(c.body)}`);
+
+  it("lets you choose the budget right there, prefilled with what the next run will use", async () => {
+    const d = await openLive();
+    await waitFor(() => expect(capInput(d).value).toBe("1"));
+    expect(dailyInput(d).value).toBe("0.6");
+    expect(within(d).getByText(/kept back for the final report/i)).toBeInTheDocument();
+  });
+
+  it("starts straight away, saving nothing, when the budget is left as it is", async () => {
+    const d = await openLive();
+    await waitFor(() => expect(capInput(d).value).toBe("1"));
+    fireEvent.click(within(d).getByRole("button", { name: /start live/i }));
+    await waitFor(() => expect(posts().length).toBeGreaterThan(0));
+    expect(posts()).toEqual(['/api/start {"mode":"live"}']);
+  });
+
+  it("saves a changed budget FIRST, then starts", async () => {
+    serve({ "POST /api/budget": () => ({ body: { ...budget, capUsd: 2, dailyCeilingUsd: 0.5, message: "Limits saved" } }), "POST /api/start": () => ({ body: { pid: 1 } }) });
+    const d = await openLive();
+    await waitFor(() => expect(capInput(d).value).toBe("1"));
+    fireEvent.change(capInput(d), { target: { value: "2" } });
+    fireEvent.change(dailyInput(d), { target: { value: "0.5" } });
+    fireEvent.click(within(d).getByRole("button", { name: /start live/i }));
+    await waitFor(() => expect(posts().length).toBe(2));
+    expect(posts()).toEqual(['/api/budget {"capUsd":2,"dailyCeilingUsd":0.5}', '/api/start {"mode":"live"}']);
+  });
+
+  it("will not start while the budget is invalid, and says why", async () => {
+    const d = await openLive();
+    await waitFor(() => expect(capInput(d).value).toBe("1"));
+    fireEvent.change(capInput(d), { target: { value: "0.3" } });
+    expect(within(d).getByText(/must be at least \$0\.50/i)).toBeInTheDocument();
+    expect(within(d).getByRole("button", { name: /start live/i })).toBeDisabled();
+  });
+
+  it("does not start if saving the budget fails", async () => {
+    serve({ "POST /api/budget": () => ({ status: 409, body: { error: "Stop the bots before changing the budget." } }) });
+    const d = await openLive();
+    await waitFor(() => expect(capInput(d).value).toBe("1"));
+    fireEvent.change(capInput(d), { target: { value: "2" } });
+    fireEvent.change(dailyInput(d), { target: { value: "0.5" } });
+    fireEvent.click(within(d).getByRole("button", { name: /start live/i }));
+    await waitFor(() => expect(posts().length).toBeGreaterThan(0));
+    expect(posts().some((p) => p.startsWith("/api/start"))).toBe(false);
+  });
+});
+
+describe("Reset", () => {
+  const openReset = async () => {
+    render(<Dashboard />);
+    const btn = await screen.findByRole("button", { name: /reset…/i });
+    await waitFor(() => expect(btn).toBeEnabled());
+    fireEvent.click(btn);
+    return await screen.findByRole("alertdialog");
+  };
+  const resetPosts = () => calls.filter((c) => c.method === "POST" && c.url === "/api/reset");
+
+  it("is locked while the bots are running", async () => {
+    serve({ "/api/status": running });
+    render(<Dashboard />);
+    await waitFor(() => expect(screen.getByRole("button", { name: /reset…/i })).toBeDisabled());
+  });
+
+  it("ticks the log and the app's bot data by default, but NOT the spend counter", async () => {
+    const d = await openReset();
+    expect(within(d).getByLabelText(/clear the activity log and reports/i)).toBeChecked();
+    expect(within(d).getByLabelText(/remove the bots and everything they made/i)).toBeChecked();
+    expect(within(d).getByLabelText(/spend counter back to zero/i)).not.toBeChecked();
+    expect(within(d).getByText(/NOT given back/)).toBeInTheDocument();
+  });
+
+  it("sends exactly what is ticked, and reports what was done", async () => {
+    serve({ "POST /api/reset": () => ({ body: { appData: { ok: true, detail: "Removed 50 bots, 5 communities." }, history: { ok: true, detail: "Cleared the activity log." } } }) });
+    const d = await openReset();
+    fireEvent.click(within(d).getByRole("button", { name: /^reset$/i }));
+    await waitFor(() => expect(resetPosts().length).toBe(1));
+    expect(resetPosts()[0]!.body).toEqual({ history: true, appData: true, spend: false });
+    await waitFor(() => expect(screen.getByText(/Removed 50 bots, 5 communities\./)).toBeInTheDocument());
+  });
+
+  it("includes the spend counter only when it is ticked", async () => {
+    serve({ "POST /api/reset": () => ({ body: { spend: { ok: true, detail: "Spend counter set back to $0." } } }) });
+    const d = await openReset();
+    fireEvent.click(within(d).getByLabelText(/spend counter back to zero/i));
+    fireEvent.click(within(d).getByLabelText(/clear the activity log and reports/i));
+    fireEvent.click(within(d).getByLabelText(/remove the bots and everything they made/i));
+    fireEvent.click(within(d).getByRole("button", { name: /^reset$/i }));
+    await waitFor(() => expect(resetPosts().length).toBe(1));
+    expect(resetPosts()[0]!.body).toEqual({ history: false, appData: false, spend: true });
+  });
+
+  it("cannot be confirmed with nothing ticked", async () => {
+    const d = await openReset();
+    fireEvent.click(within(d).getByLabelText(/clear the activity log and reports/i));
+    fireEvent.click(within(d).getByLabelText(/remove the bots and everything they made/i));
+    expect(within(d).getByRole("button", { name: /^reset$/i })).toBeDisabled();
+  });
+
+  it("shows the reason when part of it could not be done", async () => {
+    serve({ "POST /api/reset": () => ({ body: { appData: { ok: false, error: "Refusing to remove the bots' data: the database host is not localhost." }, history: { ok: true, detail: "Cleared the activity log." } } }) });
+    const d = await openReset();
+    fireEvent.click(within(d).getByRole("button", { name: /^reset$/i }));
+    await waitFor(() => expect(screen.getByText(/Refusing to remove the bots' data/)).toBeInTheDocument());
   });
 });
 
