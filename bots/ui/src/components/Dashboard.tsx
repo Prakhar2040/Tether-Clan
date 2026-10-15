@@ -1,12 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Moon, Sun, Play, Pause, Square, FileText, RotateCw, AlertTriangle, Settings2 } from "lucide-react";
+import { Moon, Sun, Play, Pause, Square, FileText, AlertTriangle, Settings2 } from "lucide-react";
 import {
-  api, cycleMockState, getSettings, setBaseUrl, setMockMode, DEFAULT_BASE_URL,
+  api, getSettings, setBaseUrl, DEFAULT_BASE_URL,
   type BotState, type FeedFilter, type FeedItem, type FunnelCounts, type Mode, type ReportMeta, type Status,
 } from "@/api";
 import { Markdown } from "@/lib/markdown";
 import { Button } from "@/components/ui/button";
-import { Switch } from "@/components/ui/switch";
 import { Input } from "@/components/ui/input";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from "@/components/ui/sheet";
@@ -55,7 +54,6 @@ function Stat({ label, value, tone }: { label: string; value: number | string; t
 }
 
 export function Dashboard() {
-  const [mock, setMock] = useState(getSettings().mock);
   const [baseUrl, setUrl] = useState(getSettings().baseUrl);
   const [dark, setDark] = useState(false);
   const [status, setStatus] = useState<Status | null>(null);
@@ -99,7 +97,7 @@ export function Dashboard() {
     poll(); loadReports();
     const id = setInterval(poll, 3000);
     return () => clearInterval(id);
-  }, [poll, loadReports, mock, baseUrl]);
+  }, [poll, loadReports, baseUrl]);
   useEffect(() => { poll(); }, [filter, poll]);
   useEffect(() => { if (status?.lastReport?.file) loadReports(); }, [status?.lastReport?.file, loadReports]);
 
@@ -141,14 +139,6 @@ export function Dashboard() {
             </>
           )}
           <div className="ml-auto flex items-center gap-2">
-            {mock && (
-              <Button size="sm" variant="outline" onClick={() => { cycleMockState(); poll(); }} title="Cycle sample state">
-                <RotateCw /> <span className="hidden sm:inline">Cycle state</span>
-              </Button>
-            )}
-            <label className="flex items-center gap-2 text-xs text-muted-foreground">
-              Mock <Switch checked={mock} onCheckedChange={(v) => { setMockMode(v); setMock(v); setStatus(null); }} />
-            </label>
             <Popover>
               <PopoverTrigger asChild><Button size="icon" variant="ghost" aria-label="Server address"><Settings2 /></Button></PopoverTrigger>
               <PopoverContent align="end" className="w-72">
@@ -165,7 +155,7 @@ export function Dashboard() {
       </header>
 
       <main className="mx-auto max-w-6xl space-y-4 px-4 py-5">
-        {unreachable && !mock && (
+        {unreachable && (
           <div className="flex items-center gap-2 rounded-lg border border-destructive bg-destructive/10 px-4 py-3 text-sm font-medium text-destructive">
             <AlertTriangle className="h-4 w-4 shrink-0" /> Can't reach the bot server at <span className="font-mono">{baseUrl}</span>
           </div>
@@ -187,7 +177,7 @@ export function Dashboard() {
                 <Button size="lg" variant="secondary" disabled={busy || state !== "running"} onClick={() => act("Pause", () => api.control("pause"))}><Pause /> Pause</Button>
                 <Button size="lg" variant="secondary" disabled={busy || state !== "paused"} onClick={() => act("Resume", () => api.control("run"))}><Play /> Resume</Button>
                 <Button size="lg" variant="secondary" disabled={busy || !(state === "running" || state === "paused")} onClick={() => act("Stop", () => api.control("stop"))}><Square /> Stop</Button>
-                <Button size="lg" variant="outline" className="col-span-2 sm:col-span-1" disabled={busy} onClick={() => setDialog("report")}><FileText /> Write a report now</Button>
+                <Button size="lg" variant="outline" className="col-span-2 sm:col-span-1" disabled={busy || !(state === "running" || state === "paused")} title={state === "running" || state === "paused" ? undefined : "The bots must be running (or paused) to write a report"} onClick={() => setDialog("report")}><FileText /> Write a report now</Button>
               </div>
               {result && (
                 <p className={cn("mt-3 text-sm", result.ok ? "text-success" : "text-destructive")}>{result.text}</p>

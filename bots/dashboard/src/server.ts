@@ -60,7 +60,8 @@ export function createServer(botsDir: string, origins: string[] = allowedOrigins
           } catch {
             return send(400, { error: "bad name" });
           }
-          const text = L.readReport(botsDir, name);
+          // The runner records a report as "reports/<name>.md"; accept that form as well as the bare name.
+          const text = L.readReport(botsDir, name.replace(/^reports\//, ""));
           if (text === null) return send(404, { error: "not found" });
           // `markdown` is the raw text for UIs that render it themselves (the Lovable page).
           return send(200, { name, html: L.renderMarkdown(text), markdown: text });
@@ -83,7 +84,13 @@ export function createServer(botsDir: string, origins: string[] = allowedOrigins
             } catch {
               return send(400, { error: "bad json" });
             }
-            if (p === "/api/control") return send(200, L.writeControl(botsDir, body?.command));
+            if (p === "/api/control") {
+              if (!L.isCommand(body?.command)) return send(400, { error: "invalid command" });
+              if (!L.runnerListening(L.getStatus(botsDir))) {
+                return send(409, { error: "The bots are not running, so nothing would read that. Press Start first." });
+              }
+              return send(200, L.writeControl(botsDir, body?.command));
+            }
             if (p === "/api/start") return send(200, L.startRunner(botsDir, body?.mode));
             return send(404, { error: "not found" });
           } catch (e: any) {

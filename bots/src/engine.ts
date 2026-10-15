@@ -60,12 +60,18 @@ export class Engine {
 
   constructor(private o: EngineOpts) {
     this.sleep = o.sleep ?? realSleep
-    this.clock = o.mode === 'dry' ? new SimClock(Date.now()) : { now: () => new Date() }
+    this.clock = o.mode === 'dry' || this.liveSpeed() > 1 ? new SimClock(Date.now()) : { now: () => new Date() }
     this.log = new ActionLog(o.paths.log, o.mode === 'live' || existsSync(o.paths.log))
     this.sim = new Sim({
       cfg: o.cfg, api: o.api, llm: o.llm, personas: o.personas, paths: o.paths, clock: this.clock,
       rng: makeRng(o.seed ?? o.cfg.seed + ':run'), log: this.log, onBudgetCap: () => (this.capHit = true),
     })
+  }
+
+  /** How many times faster than the real clock a LIVE run goes (1 = real time). */
+  private liveSpeed(): number {
+    const s = this.o.mode === 'live' ? Number(this.o.cfg.live?.speed ?? 1) : 1
+    return Number.isFinite(s) && s > 1 ? s : 1
   }
 
   /** Write status.json (atomic). Called every tick. */
@@ -140,7 +146,11 @@ export class Engine {
     this.state = this.paused ? 'paused' : 'running'
     this.writeStatus()
     await this.sim.bootstrap()
-    const dtMs = o.mode === 'dry' ? o.cfg.dry.tickMinutes * 60000 : o.cfg.tickSeconds * 1000
+    const fast = this.liveSpeed() > 1
+    const dtMs =
+      o.mode === 'dry' ? o.cfg.dry.tickMinutes * 60000
+      : fast ? (o.cfg.live?.tickMinutes ?? o.cfg.dry.tickMinutes) * 60000
+      : o.cfg.tickSeconds * 1000
     const t0 = this.clock.now().getTime()
     this.nextReportAt = t0 + o.cfg.reports.everyRuntimeHours * 3600000
     let ticks = 0
@@ -176,7 +186,7 @@ export class Engine {
       this.writeStatus()
       if (o.mode === 'dry' && o.hours !== undefined && this.clock.now().getTime() - t0 >= o.hours * 3600000) break
       if (o.maxTicks !== undefined && ticks >= o.maxTicks) break
-      await this.wait(o.mode === 'dry' ? dtMs / (o.speed ?? o.cfg.dry.defaultSpeed) : dtMs)
+      await this.wait(o.mode === 'dry' ? dtMs / (o.speed ?? o.cfg.dry.defaultSpeed) : fast ? dtMs / this.liveSpeed() : dtMs)
     }
     if (reason === 'budget_stopped') {
       // Halt all bot activity; the final report may use the reserve.

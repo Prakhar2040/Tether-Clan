@@ -147,6 +147,10 @@ describe("guards and http", () => {
       const j = { "content-type": "application/json", "x-dashboard": "1" };
       expect((await fetch(base + "/api/control", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" })).status).toBe(400);
       expect((await fetch(base + "/api/control", { method: "POST", headers: j, body: '{"command":"bad"}' })).status).toBe(400);
+      // With no runner listening a valid command is refused rather than silently "succeeding"...
+      expect((await fetch(base + "/api/control", { method: "POST", headers: j, body: '{"command":"pause"}' })).status).toBe(409);
+      // ...and with a live one it is written for it to read.
+      w("state/status.json", JSON.stringify({ state: "running", updatedAt: new Date().toISOString() }));
       expect((await fetch(base + "/api/control", { method: "POST", headers: j, body: '{"command":"pause"}' })).status).toBe(200);
       expect(JSON.parse(fs.readFileSync(path.join(dir, "state/control.json"), "utf8")).command).toBe("pause");
     } finally {

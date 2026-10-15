@@ -1,6 +1,5 @@
 // ALL network calls for the dashboard live in this file.
 // No API keys or passwords are ever requested, stored or sent.
-import { mockApi } from "./mock";
 
 export type BotState = "running" | "paused" | "stopped" | "budget_stopped" | "idle";
 export type Mode = "dry" | "live";
@@ -32,11 +31,11 @@ export type ControlCommand = "run" | "pause" | "stop" | "report";
 
 export const DEFAULT_BASE_URL = "http://127.0.0.1:8099";
 
-// Real server by default. Turn mock mode on in the header to see sample data with nothing running.
-const settings = { baseUrl: DEFAULT_BASE_URL, mock: false };
+// There is no sample-data mode: everything on the page comes from the real control server, so
+// what you see is always what the bots are actually doing.
+const settings = { baseUrl: DEFAULT_BASE_URL };
 export function getSettings() { return { ...settings }; }
 export function setBaseUrl(url: string) { settings.baseUrl = url.trim().replace(/\/+$/, "") || DEFAULT_BASE_URL; }
-export function setMockMode(on: boolean) { settings.mock = on; }
 
 async function request<T>(path: string, body?: unknown): Promise<T> {
   const init: RequestInit = body === undefined
@@ -95,18 +94,17 @@ async function realReports(): Promise<ReportMeta[]> {
   return (r.reports ?? []).map((x) => ({ file: x.name, at: x.at, title: x.name.replace(/\.md$/, "") }));
 }
 async function realReport(file: string): Promise<Report> {
-  const r = await request<{ name: string; markdown?: string }>(`/api/reports/${encodeURIComponent(file)}`);
-  return { file: r.name ?? file, markdown: r.markdown ?? "" };
+  // The runner's status gives the path as "reports/<name>.md"; the server wants just the name.
+  const name = file.split("/").pop() ?? file;
+  const r = await request<{ name: string; markdown?: string }>(`/api/reports/${encodeURIComponent(name)}`);
+  return { file: r.name ?? name, markdown: r.markdown ?? "" };
 }
 
 export const api = {
-  status: (): Promise<Status> => settings.mock ? mockApi.status() : realStatus(),
-  feed: (filter: FeedFilter): Promise<FeedItem[]> => settings.mock ? mockApi.feed(filter) : realFeed(filter),
-  reports: (): Promise<ReportMeta[]> => settings.mock ? mockApi.reports() : realReports(),
-  report: (file: string): Promise<Report> => settings.mock ? mockApi.report(file) : realReport(file),
-  control: (command: ControlCommand): Promise<unknown> =>
-    settings.mock ? mockApi.control(command) : request("/api/control", { command }),
-  start: (mode: Mode): Promise<unknown> => settings.mock ? mockApi.start(mode) : request("/api/start", { mode }),
+  status: (): Promise<Status> => realStatus(),
+  feed: (filter: FeedFilter): Promise<FeedItem[]> => realFeed(filter),
+  reports: (): Promise<ReportMeta[]> => realReports(),
+  report: (file: string): Promise<Report> => realReport(file),
+  control: (command: ControlCommand): Promise<unknown> => request("/api/control", { command }),
+  start: (mode: Mode): Promise<unknown> => request("/api/start", { mode }),
 };
-
-export const cycleMockState = () => mockApi.cycle();

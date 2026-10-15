@@ -233,6 +233,15 @@ export function postOk(headers: Record<string, string | string[] | undefined>): 
   return null;
 }
 
+/** Is anything there to read a control command? True if the process we started is alive, or the
+ *  status file says running/paused and was updated recently (a runner started by hand has no pid
+ *  file here). Without this, Stop or "write a report" would report success while nothing listens. */
+export function runnerListening(s: { status: any | null; runnerAlive: boolean; ageMs: number | null }): boolean {
+  if (s.runnerAlive) return true;
+  const live = s.status?.state === "running" || s.status?.state === "paused";
+  return !!live && s.ageMs !== null && s.ageMs < STALE_MS;
+}
+
 // ---- runner start ----
 export function startRunner(botsDir: string, mode: unknown): { pid: number } {
   if (mode !== "live" && mode !== "dry") throw new Error("invalid mode");
@@ -240,6 +249,8 @@ export function startRunner(botsDir: string, mode: unknown): { pid: number } {
   if (existing && pidAlive(existing)) throw new Error("runner already running");
   const p = paths(botsDir);
   fs.mkdirSync(path.dirname(p.out), { recursive: true });
+  // A "stop" or "report" left over from the last session must not greet the new runner.
+  writeControl(botsDir, "run");
   const out = fs.openSync(p.out, "a");
   const npm = process.platform === "win32" ? "npm.cmd" : "npm";
   const args = mode === "live" ? ["start"] : ["run", "dry"];

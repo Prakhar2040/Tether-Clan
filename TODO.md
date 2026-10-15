@@ -174,3 +174,16 @@ Needed first, all under construction:
 - [ ] The runner: `bots/` (personas, schedule, funnel rates, OpenAI client with the budget
       meter, judge, action log, `--dry` mode with no AI and no cost).
 - [ ] Backups / deletion protection on the live cluster (still open).
+### Later: choose the run's settings on the bots page, before Start (asked 15 Oct)
+
+All of these are changed by editing files today. Wanted: set them on the page, only while the
+bots are stopped, with a confirmation, and applied when Start is pressed.
+- [ ] Budget: hard cap, daily ceiling (the $0.40 reserve stays fixed).
+- [ ] Speed (simulated time per real minute) and the live/dry choice.
+- [ ] How many member and host bots; the funnel rates (browse / open / join / book / react / vote).
+- [ ] Host rates (events per week, channel posts, new communities).
+- [ ] Models for writing and judging (from a short approved list), and the flex tier.
+- [ ] How often the judge writes reports.
+Design notes: the page writes a settings file the runner reads at start (never while running);
+the cap lives in `bots/state/budget.json` and is changed only through the budget command, so the
+page must call that, not edit the file. `bots/config.local.json` is today's stand-in.

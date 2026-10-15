@@ -1,12 +1,14 @@
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { loadConfig, paths, type Config } from '../src/config.js'
+import { loadConfig, paths, ROOT, type Config } from '../src/config.js'
 
 export const tmp = () => mkdtempSync(join(tmpdir(), 'bots-'))
 export const testPaths = () => paths(tmp())
 export const cfg = (over: (c: Config) => void = () => {}): Config => {
-  const c = loadConfig()
+  // The shared config only. A developer's config.local.json (a fast live test, a low cap) must
+  // never change what the tests see, so point the "local" overlay at a file that does not exist.
+  const c = loadConfig(join(ROOT, 'config.json'), join(tmpdir(), 'no-such-config.local.json'))
   over(c)
   return c
 }

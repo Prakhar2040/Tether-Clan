@@ -19,3 +19,5 @@ bots/node_modules/
 
 # Bot runner output: reports are written locally and can mention bot activity.
 bots/reports/
+
+bots/config.local.json

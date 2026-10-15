@@ -73,7 +73,9 @@ export async function writeReport(opts: {
   const usedAi = !!md
   if (!md) md = templateReport(opts.kind, data, opts.budget, note)
   mkdirSync(opts.dir, { recursive: true })
-  const name = `${opts.now.toISOString().replace(/[:.]/g, '-')}-${opts.kind}.md`
+  // Named by the REAL time it was written. `opts.now` is the bots' clock, which in a fast test
+  // runs days ahead and gave files dated in the future; the report text still uses that clock.
+  const name = `${new Date().toISOString().replace(/[:.]/g, '-')}-${opts.kind}.md`
   writeTextAtomic(join(opts.dir, name), md)
   return { file: `reports/${name}`, usedAi, usd }
 }

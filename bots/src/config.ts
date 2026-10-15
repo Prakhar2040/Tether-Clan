@@ -11,6 +11,10 @@ export interface Config {
   seed: string
   tickSeconds: number
   dry: { tickMinutes: number; defaultSpeed: number }
+  /** Live runs normally follow the real clock (speed 1). A speed above 1 makes a live run
+   *  (real AI, real spend) cover that many simulated minutes per real minute, so a short test
+   *  shows days of behaviour. Set it in config.local.json, not here. */
+  live?: { speed?: number; tickMinutes?: number }
   funnel: {
     browse: number
     openEvent: number
@@ -47,8 +51,19 @@ export interface Config {
   budget: { capUsd: number; reserveUsd: number; dailyCeilingUsd: number }
   reports: { everyRuntimeHours: number }
 }
-export function loadConfig(file = join(ROOT, 'config.json')): Config {
-  return JSON.parse(readFileSync(file, 'utf8')) as Config
+/** Objects merge key by key; anything else (numbers, strings, arrays) is replaced. */
+function merge(base: any, over: any): any {
+  if (over === null || typeof over !== 'object' || Array.isArray(over)) return over
+  const out = { ...(base ?? {}) }
+  for (const k of Object.keys(over)) out[k] = merge(out[k], over[k])
+  return out
+}
+
+/** config.json, with config.local.json (gitignored) laid over it when present: the place for
+ *  one-off settings such as a fast live test, so the shared file never changes. */
+export function loadConfig(file = join(ROOT, 'config.json'), local = join(dirname(file), 'config.local.json')): Config {
+  const base = JSON.parse(readFileSync(file, 'utf8'))
+  return (existsSync(local) ? merge(base, JSON.parse(readFileSync(local, 'utf8'))) : base) as Config
 }
 /** Minimal .env loader (no dependency). Never prints values. */
 export function loadEnv(file = join(ROOT, '.env')): void {
