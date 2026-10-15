@@ -77,6 +77,18 @@ describe("feed", () => {
     expect(L.getFeed(dir, "errors")).toHaveLength(1);
     expect(L.getFeed(dir, "bogus")).toHaveLength(4);
   });
+  it("mistakes filter: handled only under mistakes, unexpected under both, passes expected/status", () => {
+    w("state/log.jsonl", [
+      JSON.stringify({ action: "mistake:stale_sold_out", ok: true, expected: [409], status: 409, detail: "d" }),
+      "{broken",
+      JSON.stringify({ action: "mistake:vote_twice", ok: false, expected: [200], status: 500, detail: "d" }),
+      JSON.stringify({ action: "browse", ok: true }),
+    ].join("\n"));
+    const mk = L.getFeed(dir, "mistakes");
+    expect(mk.map((e) => e.action)).toEqual(["mistake:vote_twice", "mistake:stale_sold_out"]);
+    expect(mk[1]).toMatchObject({ expected: [409], status: 409 });
+    expect(L.getFeed(dir, "errors").map((e) => e.action)).toEqual(["mistake:vote_twice"]);
+  });
   it("tails a huge log", () => {
     const line = JSON.stringify({ action: "a", detail: "x".repeat(200) });
     const f = path.join(dir, "state");

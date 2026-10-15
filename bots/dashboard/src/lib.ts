@@ -112,13 +112,14 @@ export function tailLines(file: string, n: number, maxBytes = 4 * 1024 * 1024): 
   }
 }
 
-export type Filter = "all" | "errors" | "hosts" | "bookings";
-export const FILTERS: Filter[] = ["all", "errors", "hosts", "bookings"];
+export type Filter = "all" | "errors" | "hosts" | "bookings" | "mistakes";
+export const FILTERS: Filter[] = ["all", "errors", "hosts", "bookings", "mistakes"];
 
 export function matchesFilter(e: any, f: Filter): boolean {
   if (f === "all") return true;
   const action = String(e.action ?? "").toLowerCase();
-  if (f === "errors") return e.level === "error" || !!e.error || /error|fail/.test(action);
+  if (f === "mistakes") return action.startsWith("mistake:");
+  if (f === "errors") return e.ok === false || e.level === "error" || !!e.error || /error|fail/.test(action);
   if (f === "hosts") return e.role === "host";
   return /book|pay|order|ticket/.test(action);
 }
