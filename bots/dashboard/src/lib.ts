@@ -1,0 +1,253 @@
+import fs from "node:fs";
+import path from "node:path";
+import { spawn } from "node:child_process";
+
+export const COMMANDS = ["run", "pause", "stop", "report"] as const;
+export type Command = (typeof COMMANDS)[number];
+export const STALE_MS = 30_000;
+
+export function isCommand(c: unknown): c is Command {
+  return typeof c === "string" && (COMMANDS as readonly string[]).includes(c);
+}
+
+export const paths = (botsDir: string) => ({
+  status: path.join(botsDir, "state", "status.json"),
+  control: path.join(botsDir, "state", "control.json"),
+  log: path.join(botsDir, "state", "log.jsonl"),
+  pid: path.join(botsDir, "state", "runner.pid"),
+  out: path.join(botsDir, "state", "runner.out.log"),
+  reports: path.join(botsDir, "reports"),
+});
+
+export function readJson(file: string): any | null {
+  try {
+    const v = JSON.parse(fs.readFileSync(file, "utf8"));
+    return v && typeof v === "object" ? v : null;
+  } catch {
+    return null;
+  }
+}
+
+export function pidAlive(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e: any) {
+    return e?.code === "EPERM";
+  }
+}
+
+export function readPid(botsDir: string): number | null {
+  try {
+    const n = parseInt(fs.readFileSync(paths(botsDir).pid, "utf8").trim(), 10);
+    return Number.isInteger(n) && n > 0 ? n : null;
+  } catch {
+    return null;
+  }
+}
+
+export interface Liveness {
+  runnerAlive: boolean; // a process with the remembered pid exists
+  notResponding: boolean; // says running but status is stale
+  ageMs: number | null;
+}
+
+export function liveness(status: any | null, now: number, alive: boolean): Liveness {
+  const t = status?.updatedAt ? Date.parse(status.updatedAt) : NaN;
+  const ageMs = Number.isFinite(t) ? Math.max(0, now - t) : null;
+  const notResponding = status?.state === "running" && (ageMs === null || ageMs > STALE_MS);
+  return { runnerAlive: alive, notResponding, ageMs };
+}
+
+export function getStatus(botsDir: string, now = Date.now(), alive?: boolean) {
+  const status = readJson(paths(botsDir).status);
+  const pid = readPid(botsDir);
+  const isAlive = alive ?? (pid !== null && pidAlive(pid));
+  return { status, ...liveness(status, now, isAlive), pid };
+}
+
+export function writeControl(botsDir: string, command: unknown, now = new Date()): { command: Command; at: string } {
+  if (!isCommand(command)) throw new Error("invalid command");
+  const p = paths(botsDir).control;
+  fs.mkdirSync(path.dirname(p), { recursive: true });
+  const body = { command, at: now.toISOString() };
+  const tmp = `${p}.${process.pid}.${Date.now()}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(body));
+  fs.renameSync(tmp, p);
+  return body;
+}
+
+/** Last n non-empty lines, reading backwards in chunks. */
+export function tailLines(file: string, n: number, maxBytes = 4 * 1024 * 1024): string[] {
+  let fd: number;
+  try {
+    fd = fs.openSync(file, "r");
+  } catch {
+    return [];
+  }
+  try {
+    const size = fs.fstatSync(fd).size;
+    let pos = size;
+    let buf = Buffer.alloc(0);
+    const chunk = 64 * 1024;
+    while (pos > 0 && buf.length < maxBytes) {
+      const len = Math.min(chunk, pos);
+      pos -= len;
+      const b = Buffer.alloc(len);
+      fs.readSync(fd, b, 0, len, pos);
+      buf = Buffer.concat([b, buf]);
+      let nl = 0;
+      for (const byte of buf) if (byte === 10) nl++;
+      if (nl > n + 1) break;
+    }
+    let lines = buf.toString("utf8").split("\n");
+    if (pos > 0) lines = lines.slice(1); // first line may be partial
+    return lines.filter((l) => l.trim()).slice(-n);
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+export type Filter = "all" | "errors" | "hosts" | "bookings";
+export const FILTERS: Filter[] = ["all", "errors", "hosts", "bookings"];
+
+export function matchesFilter(e: any, f: Filter): boolean {
+  if (f === "all") return true;
+  const action = String(e.action ?? "").toLowerCase();
+  if (f === "errors") return e.level === "error" || !!e.error || /error|fail/.test(action);
+  if (f === "hosts") return e.role === "host";
+  return /book|pay|order|ticket/.test(action);
+}
+
+export function getFeed(botsDir: string, filter: string, limit = 200) {
+  const f: Filter = (FILTERS as string[]).includes(filter) ? (filter as Filter) : "all";
+  const out: any[] = [];
+  for (const line of tailLines(paths(botsDir).log, limit)) {
+    try {
+      const e = JSON.parse(line);
+      if (e && typeof e === "object" && matchesFilter(e, f)) out.push(e);
+    } catch {
+      /* skip corrupt line */
+    }
+  }
+  return out.reverse(); // newest first
+}
+
+const REPORT_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*\.md$/;
+export function safeReportName(name: string): boolean {
+  return REPORT_RE.test(name) && !name.includes("..");
+}
+
+export function listReports(botsDir: string) {
+  const dir = paths(botsDir).reports;
+  try {
+    return fs
+      .readdirSync(dir)
+      .filter(safeReportName)
+      .map((name) => ({ name, mtime: fs.statSync(path.join(dir, name)).mtimeMs }))
+      .sort((a, b) => b.mtime - a.mtime)
+      .map((r) => ({ name: r.name, at: new Date(r.mtime).toISOString() }));
+  } catch {
+    return [];
+  }
+}
+
+export function readReport(botsDir: string, name: string): string | null {
+  if (!safeReportName(name)) return null;
+  const dir = path.resolve(paths(botsDir).reports);
+  const full = path.resolve(dir, name);
+  if (path.dirname(full) !== dir) return null;
+  try {
+    return fs.readFileSync(full, "utf8").slice(0, 500_000);
+  } catch {
+    return null;
+  }
+}
+
+export function esc(s: string): string {
+  return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+}
+
+/** Escapes everything first, then adds a small set of tags. Output contains no raw input markup. */
+export function renderMarkdown(src: string): string {
+  const inline = (t: string) =>
+    esc(t).replace(/`([^`]+)`/g, "<code>$1</code>").replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+  const out: string[] = [];
+  let list = false;
+  let code = false;
+  const closeList = () => {
+    if (list) {
+      out.push("</ul>");
+      list = false;
+    }
+  };
+  for (const line of src.split(/\r?\n/)) {
+    if (line.startsWith("```")) {
+      closeList();
+      out.push(code ? "</pre>" : "<pre>");
+      code = !code;
+      continue;
+    }
+    if (code) {
+      out.push(esc(line) + "\n");
+      continue;
+    }
+    const h = /^(#{1,4})\s+(.*)$/.exec(line);
+    const li = /^\s*[-*]\s+(.*)$/.exec(line);
+    if (h) {
+      closeList();
+      out.push(`<h${h[1].length + 1}>${inline(h[2])}</h${h[1].length + 1}>`);
+    } else if (li) {
+      if (!list) {
+        out.push("<ul>");
+        list = true;
+      }
+      out.push(`<li>${inline(li[1])}</li>`);
+    } else if (!line.trim()) closeList();
+    else {
+      closeList();
+      out.push(`<p>${inline(line)}</p>`);
+    }
+  }
+  closeList();
+  if (code) out.push("</pre>");
+  return out.join("\n");
+}
+
+// ---- request guards ----
+export function hostOk(host: string | undefined): boolean {
+  if (!host) return false;
+  return /^(localhost|127\.0\.0\.1)(:\d{1,5})?$/i.test(host);
+}
+
+export function postOk(headers: Record<string, string | string[] | undefined>): string | null {
+  const ct = String(headers["content-type"] ?? "").toLowerCase();
+  if (!ct.startsWith("application/json")) return "content-type must be application/json";
+  if (headers["x-dashboard"] !== "1") return "missing x-dashboard header";
+  return null;
+}
+
+// ---- runner start ----
+export function startRunner(botsDir: string, mode: unknown): { pid: number } {
+  if (mode !== "live" && mode !== "dry") throw new Error("invalid mode");
+  const existing = readPid(botsDir);
+  if (existing && pidAlive(existing)) throw new Error("runner already running");
+  const p = paths(botsDir);
+  fs.mkdirSync(path.dirname(p.out), { recursive: true });
+  const out = fs.openSync(p.out, "a");
+  const npm = process.platform === "win32" ? "npm.cmd" : "npm";
+  const args = mode === "live" ? ["start"] : ["run", "dry"];
+  const child = spawn(npm, args, {
+    cwd: botsDir,
+    detached: true,
+    stdio: ["ignore", out, out],
+    shell: process.platform === "win32", // npm.cmd needs a shell on modern Node
+    windowsHide: true,
+  });
+  child.on("error", () => {});
+  child.unref();
+  if (!child.pid) throw new Error("could not start runner");
+  fs.writeFileSync(p.pid, String(child.pid));
+  return { pid: child.pid };
+}
