@@ -1,0 +1,20 @@
+{
+  "name": "tether-bots",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "tsx src/run.ts",
+    "dry": "tsx src/run.ts --dry",
+    "budget": "tsx src/budgetCli.ts",
+    "stop": "tsx src/controlCli.ts stop",
+    "ctl": "tsx src/controlCli.ts",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "tsx": "^4.19.0",
+    "typescript": "^5.6.0",
+    "vitest": "^2.1.0"
+  }
+}
