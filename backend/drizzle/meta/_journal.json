@@ -78,6 +78,13 @@
       "when": 1792042189880,
       "tag": "0010_orders_tickets_payments",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1792045262587,
+      "tag": "0011_bots_is_bot",
+      "breakpoints": true
     }
   ]
 }

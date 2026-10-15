@@ -70,6 +70,8 @@ export const people = pgTable('people', {
   name: text('name').notNull(),
   initials: text('initials').notNull(),
   color: text('color').notNull(),
+  /* A simulated person. Never sent to a member; only the bot key may act as one. */
+  isBot: boolean('is_bot').notNull().default(false),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 })
 

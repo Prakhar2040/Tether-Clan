@@ -114,6 +114,12 @@ aws configure get region     # must be ap-southeast-2
 
 A session lasts 12 hours and renews for 90 days without going back to the browser.
 
+## The seed refuses remote databases
+
+`npm run db:seed` (and so `db:reset`) truncates every table. It now exits with an error,
+before touching anything, unless the database host in `DATABASE_URL` (or `DB_HOST`) is
+localhost, 127.0.0.1 or ::1. To seed anything else on purpose, set `ALLOW_REMOTE_SEED=1`.
+
 ## When something looks broken
 
 **Backend search tests failing.** Almost always a stale seed, not a regression. The
