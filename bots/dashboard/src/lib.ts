@@ -14,6 +14,8 @@ export const paths = (botsDir: string) => ({
   status: path.join(botsDir, "state", "status.json"),
   control: path.join(botsDir, "state", "control.json"),
   log: path.join(botsDir, "state", "log.jsonl"),
+  // A dry run (no AI, no cost) keeps its own log so it never mixes with a live one.
+  logDry: path.join(botsDir, "state", "dry", "log.jsonl"),
   pid: path.join(botsDir, "state", "runner.pid"),
   out: path.join(botsDir, "state", "runner.out.log"),
   reports: path.join(botsDir, "reports"),
@@ -123,7 +125,10 @@ export function matchesFilter(e: any, f: Filter): boolean {
 export function getFeed(botsDir: string, filter: string, limit = 200) {
   const f: Filter = (FILTERS as string[]).includes(filter) ? (filter as Filter) : "all";
   const out: any[] = [];
-  for (const line of tailLines(paths(botsDir).log, limit)) {
+  const p = paths(botsDir);
+  // Follow the mode the runner says it is in, so the feed shows what is actually running.
+  const logFile = readJson(p.status)?.mode === "dry" ? p.logDry : p.log;
+  for (const line of tailLines(logFile, limit)) {
     try {
       const e = JSON.parse(line);
       if (e && typeof e === "object" && matchesFilter(e, f)) out.push(e);

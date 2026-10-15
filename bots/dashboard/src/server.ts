@@ -6,20 +6,45 @@ import * as L from "./lib.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
-export function createServer(botsDir: string) {
+/* The one other web address allowed to call this server: the Lovable-built control UI, which
+   runs on its own local port. Exact origins only (never '*'), taken from
+   DASHBOARD_ALLOWED_ORIGINS (comma separated). Any other web page still gets no CORS headers,
+   so a browser will not let it read an answer, and its POSTs need the x-dashboard header,
+   which forces a preflight this server refuses for origins that are not on the list. */
+export const DEFAULT_ALLOWED_ORIGINS = ["http://127.0.0.1:5180", "http://localhost:5180"];
+export function allowedOrigins(env = process.env.DASHBOARD_ALLOWED_ORIGINS): string[] {
+  const list = (env ?? "").split(",").map((s) => s.trim().replace(/\/+$/, "")).filter(Boolean);
+  return list.length ? list : DEFAULT_ALLOWED_ORIGINS;
+}
+
+export function createServer(botsDir: string, origins: string[] = allowedOrigins()) {
   const page = () => fs.readFileSync(path.join(here, "..", "public", "index.html"));
   return http.createServer((req, res) => {
+    const origin = typeof req.headers.origin === "string" ? req.headers.origin : undefined;
+    const originAllowed = origin !== undefined && origins.includes(origin);
     const send = (code: number, body: unknown, type = "application/json") => {
       res.writeHead(code, {
         "content-type": type + "; charset=utf-8",
         "cache-control": "no-store",
         "x-content-type-options": "nosniff",
         "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'",
+        ...(originAllowed ? { "access-control-allow-origin": origin!, vary: "Origin" } : {}),
       });
       res.end(Buffer.isBuffer(body) || typeof body === "string" ? body : JSON.stringify(body));
     };
     try {
       if (!L.hostOk(req.headers.host)) return send(403, { error: "bad host" });
+      if (req.method === "OPTIONS") {
+        if (!originAllowed) return send(403, { error: "origin not allowed" });
+        res.writeHead(204, {
+          "access-control-allow-origin": origin!,
+          "access-control-allow-methods": "GET, POST, OPTIONS",
+          "access-control-allow-headers": "content-type, x-dashboard",
+          "access-control-max-age": "600",
+          vary: "Origin",
+        });
+        return res.end();
+      }
       const url = new URL(req.url ?? "/", "http://localhost");
       const p = url.pathname;
       if (req.method === "GET") {
@@ -37,7 +62,8 @@ export function createServer(botsDir: string) {
           }
           const text = L.readReport(botsDir, name);
           if (text === null) return send(404, { error: "not found" });
-          return send(200, { name, html: L.renderMarkdown(text) });
+          // `markdown` is the raw text for UIs that render it themselves (the Lovable page).
+          return send(200, { name, html: L.renderMarkdown(text), markdown: text });
         }
         return send(404, { error: "not found" });
       }
