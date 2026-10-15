@@ -1,0 +1,187 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Tether Bots</title>
+<style>
+:root{--blue:#15477C;--amber:#FDBE50;--orange:#E9712A;--ink:#070808;--bg:#f6f7f9;--card:#fff;--text:#070808;--muted:#5b6470;--line:#dde1e7;--ok:#1d7a46}
+@media (prefers-color-scheme:dark){:root{--bg:#0d1014;--card:#171b21;--text:#eef0f3;--muted:#9aa4b2;--line:#2a313b;--ok:#4cc38a}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:15px/1.45 system-ui,sans-serif}
+header{background:var(--blue);color:#fff;padding:12px 16px;display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+header h1{font-size:18px;margin:0;flex:1 1 auto}
+.pill{padding:4px 12px;border-radius:99px;font-weight:700;font-size:13px;background:#fff;color:var(--ink)}
+.pill.running{background:#bff0d3}.pill.paused{background:var(--amber)}.pill.stopped,.pill.idle{background:#d5d9df}.pill.budget_stopped,.pill.warn{background:var(--orange);color:#fff}
+.controls{display:flex;flex-wrap:wrap;gap:8px;padding:12px 16px}
+button{font:inherit;font-weight:600;border:0;border-radius:10px;padding:12px 18px;background:var(--blue);color:#fff;cursor:pointer;min-height:44px}
+button.amber{background:var(--amber);color:var(--ink)}button.orange{background:var(--orange)}button.ghost{background:transparent;color:var(--text);border:1px solid var(--line)}
+button:disabled{opacity:.4;cursor:default}
+main{display:grid;gap:12px;padding:0 16px 24px;grid-template-columns:repeat(auto-fit,minmax(300px,1fr))}
+section{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px;min-width:0}
+h2{font-size:15px;margin:0 0 10px}
+.muted{color:var(--muted)}.small{font-size:13px}
+.meter{position:relative;height:16px;background:var(--line);border-radius:8px;overflow:hidden}
+.meter .fill{height:100%;background:var(--blue)}.meter .reserve{position:absolute;top:0;bottom:0;background:repeating-linear-gradient(45deg,var(--orange),var(--orange) 4px,transparent 4px,transparent 8px);opacity:.7}
+.row{display:flex;justify-content:space-between;gap:8px;padding:3px 0;border-bottom:1px solid var(--line)}
+.row:last-child{border:0}
+table{width:100%;border-collapse:collapse}td,th{padding:4px 6px;text-align:right;border-bottom:1px solid var(--line)}th:first-child,td:first-child{text-align:left}
+.banner{margin:0 16px 8px;padding:10px 14px;border-radius:10px;background:var(--orange);color:#fff;font-weight:600}
+.feed{max-height:420px;overflow:auto}
+.feed div{padding:4px 0;border-bottom:1px solid var(--line);font-size:13px;overflow-wrap:anywhere}
+.tabs{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px}.tabs button{padding:6px 12px;min-height:34px}
+.tabs button.on{background:var(--amber);color:var(--ink)}
+.report{overflow-wrap:anywhere}.report pre{overflow:auto;background:var(--bg);padding:8px;border-radius:8px}
+a.r{display:block;padding:6px 0;color:var(--blue);cursor:pointer;text-decoration:underline}
+@media (prefers-color-scheme:dark){a.r{color:var(--amber)}}
+.wide{grid-column:1/-1}
+</style>
+</head>
+<body>
+<header><h1>Tether Clan bots</h1><span id="pill" class="pill">...</span><span id="mode" class="small"></span></header>
+<div id="banner"></div>
+<div class="controls" id="controls"></div>
+<main>
+  <section><h2>Spend</h2><div id="spend"></div></section>
+  <section><h2>Funnel</h2><div id="funnel"></div></section>
+  <section><h2>Hosts and errors</h2><div id="hosts"></div></section>
+  <section class="wide"><h2>Live feed</h2><div class="tabs" id="tabs"></div><div class="feed" id="feed"></div></section>
+  <section class="wide"><h2>Reports</h2><div id="reports"></div><div class="report" id="report"></div></section>
+</main>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+// All text goes through textContent; never raw innerHTML (except server-escaped report HTML).
+function h(tag, attrs, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v === null) continue;
+    if (k === "class") e.className = v; else if (k.startsWith("on")) e.addEventListener(k.slice(2), v); else e.setAttribute(k, v);
+  }
+  for (const c of kids) e.append(c == null ? "" : c);
+  return e;
+}
+const usd = (n) => "$" + (Number(n) || 0).toFixed(2);
+const num = (n) => (Number(n) || 0).toLocaleString();
+const pct = (a, b) => (b > 0 ? Math.round((a / b) * 100) + "%" : "-");
+const when = (iso) => { const d = new Date(iso); return isNaN(d) ? "" : d.toLocaleString(); };
+const fill = (el, ...kids) => el.replaceChildren(...kids);
+
+async function api(path, opts) {
+  const r = await fetch(path, opts);
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || r.status);
+  return j;
+}
+const post = (path, body) => api(path, { method: "POST", headers: { "content-type": "application/json", "x-dashboard": "1" }, body: JSON.stringify(body) });
+async function act(fn) { try { await fn(); } catch (e) { alert("Failed: " + e.message); } refresh(); }
+
+let S = null, filter = "all";
+const LABEL = { running: "Running", paused: "Paused", stopped: "Stopped", budget_stopped: "Budget stopped", idle: "Idle" };
+
+function renderControls() {
+  const st = S && S.status, state = st ? st.state : null;
+  const alive = S && S.runnerAlive && !S.notResponding;
+  const rem = st && st.budget ? usd(st.budget.remainingUsd) : "unknown";
+  const kids = [];
+  if (!S || !S.runnerAlive) {
+    kids.push(h("button", { onclick: () => act(() => post("/api/start", { mode: "dry" })) }, "Start (dry run, free)"));
+    kids.push(h("button", { class: "orange", onclick: () => {
+      if (confirm("Start LIVE? Bots will spend real money. Remaining budget: " + rem + ".")) act(() => post("/api/start", { mode: "live" }));
+    } }, "Start live"));
+  } else {
+    kids.push(h("button", { class: "amber", disabled: state !== "running" ? "" : null, onclick: () => act(() => post("/api/control", { command: "pause" })) }, "Pause"));
+    kids.push(h("button", { disabled: state === "running" ? "" : null, onclick: () => act(() => post("/api/control", { command: "run" })) }, "Resume"));
+    kids.push(h("button", { class: "orange", onclick: () => { if (confirm("Stop the bots?")) act(() => post("/api/control", { command: "stop" })); } }, "Stop"));
+  }
+  kids.push(h("button", { class: "ghost", disabled: alive ? null : "", onclick: () => {
+    if (confirm("Write a report now? This uses a little of the budget.")) act(() => post("/api/control", { command: "report" }));
+  } }, "Write a report now"));
+  fill($("controls"), ...kids);
+}
+
+function renderStatus() {
+  const st = S && S.status;
+  const pill = $("pill");
+  const state = st ? st.state : "idle";
+  pill.className = "pill " + (S && S.notResponding ? "warn" : state);
+  pill.textContent = S && S.notResponding ? "Not responding" : st ? LABEL[state] || String(state) : "No data yet";
+  $("mode").textContent = st && st.mode ? (st.mode === "live" ? "LIVE" : "dry run") : "";
+  fill($("banner"), ...(S && S.notResponding ? [h("div", { class: "banner" }, "Runner not responding (no update for " + Math.round((S.ageMs || 0) / 1000) + " s)")] : []));
+  renderControls();
+  if (!st) {
+    const m = h("p", { class: "muted" }, "Nothing here yet. Start the runner, or run the fixtures script to see sample data.");
+    fill($("spend"), m.cloneNode(true)); fill($("funnel"), m.cloneNode(true)); fill($("hosts"), m);
+    return;
+  }
+  const b = st.budget || {}, cap = b.capUsd || 9;
+  const meter = (spent, max, reserve) => {
+    const m = h("div", { class: "meter" }, h("div", { class: "fill", style: "width:" + Math.min(100, ((spent || 0) / max) * 100) + "%" }));
+    if (reserve) m.append(h("div", { class: "reserve", style: "left:" + ((1 - reserve / max) * 100) + "%;right:0" }));
+    return m;
+  };
+  const models = Object.entries(b.byModel || {});
+  fill($("spend"),
+    h("div", { class: "row" }, h("span", {}, "Spent of cap"), h("b", {}, usd(b.spentUsd) + " / " + usd(cap))),
+    meter(b.spentUsd, cap, b.reserveUsd),
+    h("div", { class: "small muted" }, "Hatched zone = reserve (" + usd(b.reserveUsd) + "). Remaining " + usd(b.remainingUsd) + ", " + num(b.calls) + " calls."),
+    h("div", { class: "row", style: "margin-top:10px" }, h("span", {}, "Today vs daily ceiling"), h("b", {}, usd(b.spentTodayUsd) + " / " + usd(b.dailyCeilingUsd))),
+    meter(b.spentTodayUsd, b.dailyCeilingUsd || 1, 0),
+    h("div", { style: "margin-top:10px" }, ...(models.length ? models.map(([id, m]) =>
+      h("div", { class: "row small" }, h("span", {}, id + " (" + num(m.calls) + " calls)"), h("span", {}, usd(m.usd)))) : [h("span", { class: "muted small" }, "No model spend yet.")])));
+
+  const keys = [["active", "Active"], ["browsed", "Browsed"], ["openedEvent", "Opened event"], ["joinedCommunity", "Joined community"], ["booked", "Booked"], ["paid", "Paid"], ["reacted", "Reacted"], ["voted", "Voted"]];
+  const fu = st.funnel || {}, d = fu.last24h || {}, t = fu.total || {};
+  const conv = (o) => "browse>open " + pct(o.openedEvent, o.browsed) + "  open>book " + pct(o.booked, o.openedEvent) + "  book>paid " + pct(o.paid, o.booked);
+  fill($("funnel"),
+    h("table", {}, h("tr", {}, h("th", {}, ""), h("th", {}, "Last 24h"), h("th", {}, "Total")),
+      ...keys.map(([k, l]) => h("tr", {}, h("td", {}, l), h("td", {}, num(d[k])), h("td", {}, num(t[k]))))),
+    h("div", { class: "small muted", style: "margin-top:8px" }, "24h: " + conv(d)),
+    h("div", { class: "small muted" }, "Total: " + conv(t)));
+
+  const ho = st.hosts || {}, er = st.errors || {};
+  fill($("hosts"),
+    h("div", { class: "row" }, h("span", {}, "Bots"), h("span", {}, num((st.bots || {}).members) + " members, " + num((st.bots || {}).hosts) + " hosts")),
+    h("div", { class: "row" }, h("span", {}, "Events created"), h("span", {}, num(ho.eventsCreated))),
+    h("div", { class: "row" }, h("span", {}, "Posts created"), h("span", {}, num(ho.postsCreated))),
+    h("div", { class: "row" }, h("span", {}, "Communities created"), h("span", {}, num(ho.communitiesCreated))),
+    h("div", { class: "row" }, h("span", {}, "Rejected by judge"), h("span", {}, num(ho.rejectedByJudge))),
+    h("div", { class: "row" }, h("b", {}, "Errors (24h)"), h("b", {}, num(er.last24h))),
+    ...((er.recent || []).slice(0, 5).map((e) => h("div", { class: "small muted" }, when(e.at) + " " + e.bot + " " + e.action + ": " + e.message))));
+}
+
+async function loadFeed() {
+  try {
+    const { entries } = await api("/api/feed?filter=" + filter);
+    fill($("feed"), ...(entries.length ? entries.map((e) =>
+      h("div", {}, h("span", { class: "muted" }, when(e.at) + " "), h("b", {}, String(e.bot || "?")), " " + String(e.action || "") + " ", h("span", { class: "muted" }, String(e.detail || e.message || "")))) :
+      [h("span", { class: "muted" }, "No activity yet.")]));
+  } catch (e) { fill($("feed"), h("span", { class: "muted" }, "Feed unavailable.")); }
+}
+function renderTabs() {
+  fill($("tabs"), ...["all", "errors", "hosts", "bookings"].map((f) =>
+    h("button", { class: f === filter ? "on" : "ghost", onclick: () => { filter = f; renderTabs(); loadFeed(); } }, f)));
+}
+async function loadReports() {
+  try {
+    const { reports } = await api("/api/reports");
+    fill($("reports"), ...(reports.length ? reports.map((r) => h("a", { class: "r", onclick: () => openReport(r.name) }, r.name + "  (" + when(r.at) + ")")) :
+      [h("span", { class: "muted" }, "No reports yet.")]));
+  } catch (e) { /* ignore */ }
+}
+async function openReport(name) {
+  try {
+    const r = await api("/api/reports/" + encodeURIComponent(name));
+    $("report").innerHTML = r.html; // server escapes all input before adding its own few tags
+  } catch (e) { fill($("report"), h("span", { class: "muted" }, "Could not load report.")); }
+}
+async function refresh() {
+  try { S = await api("/api/status"); } catch (e) { S = null; }
+  renderStatus(); loadFeed();
+}
+renderTabs(); refresh(); loadReports();
+setInterval(refresh, 3000);
+setInterval(loadReports, 15000);
+</script>
+</body>
+</html>
