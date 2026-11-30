@@ -76,13 +76,7 @@ function initials(name: string): string {
 }
 
 export default function Rail() {
-  const { community, owner, communities, setCommunityId } = useHostCommunity()
-
-  const cycle = () => {
-    const ids = communities.map((c) => c.id)
-    const next = ids[(ids.indexOf(community.id) + 1) % ids.length]
-    setCommunityId(next)
-  }
+  const { community, owner } = useHostCommunity()
 
   return (
     <nav className="rail">
@@ -94,7 +88,7 @@ export default function Rail() {
         </span>
       </div>
 
-      <button className="rail-community" onClick={cycle} title="Switch community">
+      <div className="rail-community">
         <span className="rail-mark" style={{ background: community.color }}>
           {initials(community.name)}
         </span>
@@ -102,7 +96,7 @@ export default function Rail() {
           <span className="rail-community-name">{community.name}</span>
           <span className="rail-community-meta">{community.memberCount} members</span>
         </span>
-      </button>
+      </div>
 
       <div className="rail-nav">
         {NAV.map(({ group, items }) => (

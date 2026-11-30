@@ -1,11 +1,125 @@
+import { useEffect, useState } from 'react'
 import { useHostCommunity } from '../state/host'
 import { salesFor } from '../lib/sales'
 import type { Sale } from '../lib/sales'
 import { ChartIcon } from '../components/icons'
+import { DoorDenied, fetchDoor, hostUserId } from '../api/door'
+import type { DoorTicket } from '../api/door'
 
-function Night({ p, currency }: { p: Sale; currency: (n: number) => string }) {
+interface Buyer {
+  personId: string
+  name: string
+  tickets: number
+  scanned: number
+}
+
+/* One line per person, from the server's tickets: how many they bought and how many
+ * went through the door. Host-only on the server, like the door itself. */
+function buyersFrom(tickets: DoorTicket[]): Buyer[] {
+  const by = new Map<string, Buyer>()
+  for (const t of tickets) {
+    const b = by.get(t.personId) ?? { personId: t.personId, name: t.name, tickets: 0, scanned: 0 }
+    b.tickets += 1
+    if (t.scannedAt) b.scanned += 1
+    by.set(t.personId, b)
+  }
+  return [...by.values()].sort((a, b) => b.tickets - a.tickets || a.name.localeCompare(b.name))
+}
+
+type Load =
+  | { kind: 'loading' }
+  | { kind: 'ok'; buyers: Buyer[]; tickets: number }
+  | { kind: 'error'; message: string }
+
+/* A buyer list is never faked: if the server cannot answer, the row says so. */
+function Buyers({ eventId, as, run }: { eventId: string; as: string | undefined; run: boolean }) {
+  const [load, setLoad] = useState<Load>({ kind: 'loading' })
+
+  useEffect(() => {
+    const ctl = new AbortController()
+    setLoad({ kind: 'loading' })
+    fetchDoor(eventId, as, ctl.signal)
+      .then((v) => setLoad({ kind: 'ok', buyers: buyersFrom(v.tickets), tickets: v.tickets.length }))
+      .catch((e) => {
+        if (ctl.signal.aborted) return
+        setLoad({
+          kind: 'error',
+          message:
+            e instanceof DoorDenied
+              ? e.message
+              : 'The server could not be reached, so the buyers cannot be shown.',
+        })
+      })
+    return () => ctl.abort()
+  }, [eventId, as])
+
+  if (load.kind !== 'ok' || load.buyers.length === 0) {
+    const note =
+      load.kind === 'loading' ? 'Loading buyers…' : load.kind === 'error' ? load.message : 'No tickets sold.'
+    return (
+      <div className="s-buyers">
+        <span className="s-buyers-note">{note}</span>
+      </div>
+    )
+  }
+
   return (
-    <div className="s-row">
+    <div className="s-buyers">
+      <span className="s-buyers-head">
+        {load.buyers.length} buyer{load.buyers.length === 1 ? '' : 's'} · {load.tickets} ticket
+        {load.tickets === 1 ? '' : 's'}
+      </span>
+      <ul className="s-buyers-list">
+        {load.buyers.map((b) => (
+          <li key={b.personId}>
+            <span className="s-buyer-name">{b.name}</span>
+            <span className="s-buyer-n">
+              {b.tickets} ticket{b.tickets === 1 ? '' : 's'}
+            </span>
+            <span className={b.scanned > 0 ? 's-buyer-door in' : 's-buyer-door'}>
+              {b.scanned > 0
+                ? b.tickets > 1
+                  ? `${b.scanned} of ${b.tickets} came`
+                  : 'came'
+                : run
+                  ? 'not scanned'
+                  : ''}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  )
+}
+
+function Night({
+  p,
+  currency,
+  open,
+  onToggle,
+  as,
+}: {
+  p: Sale
+  currency: (n: number) => string
+  open: boolean
+  onToggle: () => void
+  as: string | undefined
+}) {
+  return (
+    <>
+    <div
+      className={open ? 's-row s-row-btn open' : 's-row s-row-btn'}
+      role="button"
+      tabIndex={0}
+      aria-expanded={open}
+      onClick={onToggle}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault()
+          onToggle()
+        }
+      }}
+    >
       <span className="row-stub">
         <span className="row-dow">{p.dow}</span>
         <span className="row-day">{p.day}</span>
@@ -36,18 +150,33 @@ function Night({ p, currency }: { p: Sale; currency: (n: number) => string }) {
       <span className="s-money">
         <span className="s-money-n">{p.revenue === 0 ? '—' : currency(p.revenue)}</span>
         {p.forgone > 0 ? (
-          <span className="s-money-l">{currency(p.forgone)} missed</span>
+          <span className="s-money-l">{currency(p.forgone)} unsold</span>
         ) : p.soldOut ? (
           <span className="s-money-l good">sold out</span>
         ) : null}
       </span>
     </div>
+    {open ? <Buyers eventId={p.id} as={as} run={p.run} /> : null}
+    </>
   )
 }
 
 export default function Sales() {
-  const { community } = useHostCommunity()
+  const { community, owner } = useHostCommunity()
   const s = salesFor(community.id)
+  const as = hostUserId(owner?.id)
+  const [openId, setOpenId] = useState<string | null>(null)
+  const toggle = (id: string) => setOpenId((cur) => (cur === id ? null : id))
+  const night = (p: Sale) => (
+    <Night
+      key={p.id}
+      p={p}
+      currency={s.currency}
+      open={openId === p.id}
+      onToggle={() => toggle(p.id)}
+      as={as}
+    />
+  )
 
   return (
     <div className="page">
@@ -92,9 +221,7 @@ export default function Sales() {
             </span>
           </div>
           <div className="panel">
-            {s.onSale.map((p) => (
-              <Night key={p.id} p={p} currency={s.currency} />
-            ))}
+            {s.onSale.map(night)}
           </div>
         </>
       ) : null}
@@ -124,9 +251,7 @@ export default function Sales() {
               </span>
             </div>
             <div className="panel">
-              {g.plans.map((p) => (
-                <Night key={p.id} p={p} currency={s.currency} />
-              ))}
+              {g.plans.map(night)}
             </div>
           </div>
         ))
