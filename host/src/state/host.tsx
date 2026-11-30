@@ -5,7 +5,7 @@ import { people } from '@shared/mock'
 import type { Community, Person } from '@shared/types'
 
 // Who is signed in, and which room they are looking at. The console is kept to
-// one community on purpose: Dice District Regulars, run as its owner (Robin).
+// one community on purpose: Dice District Regulars, run as its first owner.
 // The other communities still exist for the member app; the console never
 // shows them.
 
